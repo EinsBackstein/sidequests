@@ -107,13 +107,22 @@ pub const MAGIC: [u8; 8] = [0x89, b'C', b'T', b'F', 0x0d, 0x0a, 0x1a, 0x0a];
 pub const VERSION_MAJOR: u16 = 0;
 pub const VERSION_MINOR: u16 = 3;
 
-/// The `version_minor` a writer stamps on a bundle whose manifest negotiates the
-/// container-list runtime (`runtime_version`, spec §7.6, ticket 99).
+/// The format version a bundle is stamped with when its manifest declares a
+/// container-list `runtime` (`containers`, `routes`, `empty_dir_mounts` or `pvc`;
+/// spec §7.6.1, ticket 99): format **1.0**.
 ///
-/// A bundle that does not use it keeps [`VERSION_MINOR`], which is what keeps both
-/// goldens byte-identical: the minor is informational (§2.3), and the capability a
-/// 0.3 reader must refuse is signalled by `crit`, not by this number.
-pub const VERSION_MINOR_RUNTIME_V2: u16 = 4;
+/// The byte layout is identical to 0.3. The major version is what gates the
+/// manifest's meaning: every pre-1.0 reader implements only major 0 and rejects the
+/// file at H3, so none can carry containers it would never act on. A bundle that does
+/// not use the container list keeps [`VERSION_MAJOR`] and [`VERSION_MINOR`], which
+/// is why both goldens are byte-identical.
+pub const VERSION_MAJOR_CONTAINERS: u16 = 1;
+/// The `version_minor` of format 1.0.
+pub const VERSION_MINOR_CONTAINERS: u16 = 0;
+
+/// The majors this build reads. A reader accepts every major it lists (H3) and
+/// rejects the rest; 0.3 files and 1.0 files are both read.
+pub const SUPPORTED_MAJORS: &[u16] = &[VERSION_MAJOR, VERSION_MAJOR_CONTAINERS];
 
 /// The file carries the complete container: a footer with a commitment root, a
 /// canonical CBOR manifest, and chunk indices whose length is derived rather than

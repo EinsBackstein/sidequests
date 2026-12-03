@@ -175,13 +175,6 @@ impl ChallengeDoc {
         }
         if let Some(r) = &self.runtime {
             out.push((text("runtime"), r.to_cbor()));
-            if r.uses_container_list() {
-                // RT1: the negotiation key. `ctf pack` lists it in `crit` (§7.3).
-                out.push((
-                    text(crate::runtime::RUNTIME_VERSION_KEY),
-                    Value::Uint(crate::runtime::RUNTIME_VERSION),
-                ));
-            }
         }
         if let Some(s) = &self.sealed {
             out.push((text("sealed"), s.to_cbor()));
@@ -1183,23 +1176,23 @@ pub struct RuntimeSpec {
     /// Readiness probe (single-image shorthand).
     #[serde(default)]
     pub readiness: Option<ReadinessSpec>,
-    /// The pod's containers, in order (format 0.4).
+    /// The pod's containers, in order (format 1.0).
     #[serde(default)]
     pub containers: Option<Vec<ContainerSpec>>,
-    /// The instance's HTTP routes (format 0.4).
+    /// The instance's HTTP routes (format 1.0).
     #[serde(default)]
     pub routes: Option<Vec<RouteSpec>>,
-    /// Scratch volumes (format 0.4).
+    /// Scratch volumes (format 1.0).
     #[serde(default)]
     pub empty_dir_mounts: Option<Vec<EmptyDirMountSpec>>,
-    /// The persistent volume (format 0.4).
+    /// The persistent volume (format 1.0).
     #[serde(default)]
     pub pvc: Option<PvcSpec>,
 }
 
 impl RuntimeSpec {
     /// Whether this runtime uses a key that only exists in the container-list shape,
-    /// and therefore needs `runtime_version` and a `crit` entry (RT1).
+    /// and therefore makes the bundle format 1.0 (RT1, M26).
     pub fn uses_container_list(&self) -> bool {
         self.containers.is_some()
             || self.routes.is_some()
@@ -1510,25 +1503,21 @@ impl EmptyDirMountSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PvcSpec {
-    /// Requested size, e.g. `1Gi`. Absent means the platform's default.
-    #[serde(default)]
-    pub size: Option<String>,
-    /// A declared container name.
+    /// Requested size, e.g. `1Gi`. Required.
+    pub size: String,
+    /// A declared container name. Required.
     pub container: String,
-    /// An absolute path.
+    /// An absolute path. Required.
     pub mount_path: String,
 }
 
 impl PvcSpec {
     fn to_cbor(&self) -> Value {
-        let mut entries = vec![
+        map(vec![
+            ("size", text(&self.size)),
             ("container", text(&self.container)),
             ("mount_path", text(&self.mount_path)),
-        ];
-        if let Some(size) = &self.size {
-            entries.push(("size", text(size)));
-        }
-        map(entries)
+        ])
     }
 }
 

@@ -1,6 +1,6 @@
 # The `.ctf` container format
 
-**Version:** 0.4 (major 0; minor 3, or minor 4 for a bundle that negotiates `runtime_version`, §7.6); document revision 1.1.0
+**Version:** 0.3 (major 0, minor 3), and 1.0 (major 1, minor 0) for a bundle that declares a container-list `runtime` (§7.6.1) — the two share one byte layout; document revision 1.1.0
 **Status:** The container is complete and specified: header, section table,
 manifest, chunk index, footer, zstd compression (§5.4), the entitlement record
 format and chain validation (§18), the crypto suite registry (§19), the phase 2
@@ -195,8 +195,8 @@ plaintext in every file, including fully sealed ones.
 | Offset | Size | Field | Type | Value / rule |
 |---:|---:|---|---|---|
 | 0 | 8 | `magic` | `u8[8]` | Exactly `89 43 54 46 0d 0a 1a 0a` |
-| 8 | 2 | `version_major` | `u16` | `0` for this document |
-| 10 | 2 | `version_minor` | `u16` | `3` for this document; readers accept any value |
+| 8 | 2 | `version_major` | `u16` | `0`, or `1` for a bundle whose manifest declares a container-list `runtime` (§7.6.1) |
+| 10 | 2 | `version_minor` | `u16` | `3` with major `0`, `0` with major `1`; readers accept any value |
 | 12 | 4 | `header_len` | `u32` | Exactly `64` |
 | 16 | 2 | `suite_id` | `u16` | Crypto suite selector; not interpreted in this version |
 | 18 | 2 | `flags` | `u16` | Exactly `0`; no bits are assigned |
@@ -281,7 +281,7 @@ total length of the file in bytes.
 |---:|---|
 | H1 | Fewer than 64 bytes are available. |
 | H2 | `magic` differs from §4.2 in any byte. |
-| H3 | `version_major` is a major the reader does not implement. For this document, any value other than `0`. |
+| H3 | `version_major` is a major the reader does not implement. For this document, any value other than `0` or `1`. A reader that implements only major `0` — every pre-1.0 reader — rejects a major `1` file here. |
 | H4 | `header_len ≠ 64`. |
 | H14 | `feat_incompat` has any bit set that the reader does not implement. |
 | H5 | Any byte of `reserved` is non-zero. |
@@ -307,6 +307,7 @@ meant to parse. The remaining rules may be evaluated in any order (§2.1).
 
 Notes, all normative:
 
+- **H3, major 1.** Format 1.0 has exactly the byte layout of 0.3: no field moved, no offset changed, and H1–H14 apply unchanged. The major version is raised for what the *manifest* may declare (§7.6.1), because a reader that does not understand it must not carry it as if it did. A bundle that does not use that declaration is still written as 0.3.
 - **H3, minor versions.** `version_minor` is not validated. A reader that
   implements this major MUST accept any `version_minor`, and MUST decide what the
   file requires from the feature words rather than from the version number
@@ -904,7 +905,6 @@ Keys defined by manifest `spec` 1. Every key is a text string.
 | `flag` | tstr or map | | Flag derivation rule; never a flag value (§7.6) |
 | `generate` | map | | Deterministic generator declaration (§7.6) |
 | `runtime` | map | | Runtime contract (§7.6) |
-| `runtime_version` | uint | | Negotiates the container-list `runtime` shape; only `2` is defined (§7.6, M26, M27) |
 | `sealed` | map | | Sealed-release declaration (§7.6) |
 | `verify` | map | | Solvability-gate declaration (§7.6) |
 | `platform` | map | | Platform overlay, namespaced (§7.7) |
@@ -1056,13 +1056,12 @@ A reader MUST reject the file if any of the following holds.
 | M23 | A `paths` value is not text, or is not a valid relative path per §7.2 (empty, too long, absolute, a `.`/`..` component, an empty component, or a forbidden byte or bidi control). |
 | M24 | Two `paths` entries name the same path. |
 | M25 | A `paths` key names a `name_id` that no section uses. |
-| M26 | `runtime_version` is present and is not the unsigned integer `2`. |
-| M27 | `runtime_version` is present and `runtime` is absent or is not a map. |
+| M26 | `runtime` declares `containers`, `routes`, `empty_dir_mounts` or `pvc` (§7.6.1) and the header's `version_major` is `0`. |
 
 M7 SHOULD be evaluated before M9–M18: if the manifest requires an understanding
 this reader does not have, every other diagnostic is noise about a schema that was
-never meant for it. M19–M21 and M25 need the section table and are therefore
-evaluated after it (§10 step 8); M22–M24, M26 and M27 are manifest-local and evaluated with the
+never meant for it. M19–M21 and M25 need the section table, and M26 needs the header, so they are
+evaluated after the manifest is read (§10 step 8); M22–M24 are manifest-local and evaluated with the
 rest of the schema. The list rules — M6–M8, M15, M17, M18, M22–M24 — SHOULD
 identify the offending entry by its position, a number, and MUST NOT echo the entry
 text (§13).
@@ -1129,10 +1128,10 @@ reader that predates this section to refuse the file cleanly (M7). That is the
 
 Listing `runtime` itself in `crit` does **not** protect a nested change: a 0.3
 reader already understands the key `runtime`, so it would accept the entry and carry
-the new contents without acting on them. That is why §7.6.1 negotiates the
-container-list shape with a key of its own.
+the new contents without acting on them. That is why §7.6.1 gates the container-list
+shape with the format's major version instead.
 
-#### 7.6.1 The container-list `runtime` (format 0.4)
+#### 7.6.1 The container-list `runtime` (format 1.0)
 
 A `runtime` takes exactly one of two shapes.
 
@@ -1176,20 +1175,28 @@ Each `routes` entry has `name` (tstr, `^[a-z0-9_]+$`, unique), `target_port` (ui
 port some container declares in `ports`) and `primary` (bool, default `false`). At
 least one route is primary. Each `empty_dir_mounts` entry has `name`
 (`^[a-z0-9-]+$`, unique), `size_limit` (tstr) and a non-empty `mounts` array of
-`{container, mount_path}`. `pvc` has `container`, `mount_path` and an optional `size`
-(tstr); a missing `size` leaves the size to the platform.
+`{container, mount_path}`. `pvc` has `size` (tstr), `container` and `mount_path`, **all
+three required**.
 
-**Negotiation (RT1).** A writer that uses `containers`, `routes`,
-`empty_dir_mounts` or `pvc` MUST also write `runtime_version = 2` at the top level and
-MUST name `runtime_version` in `crit` (§7.3). A 0.3 reader does not implement that key,
-so M7 refuses the file instead of carrying containers it would never act on — the
-failure §2.3 calls leading a reader to "execute or trust content it should not". A
-0.4 reader accepts it. A writer SHOULD NOT carry `runtime_version` on a bundle that does not use the
-container-list keys, and stamps `version_minor = 4` on one that does and
-`3` on every other, so the goldens are unchanged. `version_minor` stays informational
-(§2.3): the reader decides from `crit`, never from the number. `runtime_version` has
-no value other than `2`: M26 refuses one it does not implement even when it is listed
-in `crit`.
+**Format 1.0 (RT1).** A bundle whose `runtime` declares `containers`, `routes`,
+`empty_dir_mounts` or `pvc` is written as **format 1.0**: `version_major = 1`,
+`version_minor = 0`. A bundle that uses only the single-image shorthand, or no
+`runtime`, keeps the 0.3 header, so every existing bundle and both goldens are
+byte-identical. The byte layout is the same in both; what the major version gates is
+the manifest's meaning.
+
+- **Every pre-1.0 reader refuses a 1.0 file.** It implements only major `0`, so H3
+  (§4.3) rejects the header before the manifest is read. None can carry containers it
+  would never act on — the failure §2.3's criticality test names as leading a reader
+  to "execute or trust content it should not". No manifest key and no `crit` entry
+  takes part: `crit` could not do this job, because the pre-1.0 reader understands the
+  key `runtime` (§7.3).
+- **A 1.0 reader reads both.** It implements majors `0` and `1`, accepts a 0.3 bundle
+  as before, and reads a single-image `runtime` in a major-1 header too.
+- **M26** rejects the contrary pairing: a container-list `runtime` under a `version_major`
+  `0` header is a file no 0.3 writer could have made, so it is refused rather than
+  read half-way. RT1 is that rule; it is a container rule because it needs the header,
+  which the policy pass over a manifest does not have.
 
 The rules below are **policy**, not container rules (§7.6, §29.2): a bundle that
 breaks one is still intact and readable, and `ctf pack` refuses to write it. They run
@@ -1198,7 +1205,7 @@ same code, so the two cannot drift. A finding names its rule tag.
 
 | # | Rule |
 |---|---|
-| RT1 | A runtime using `containers`, `routes`, `empty_dir_mounts` or `pvc` carries `runtime_version = 2` and lists it in `crit`. |
+| RT1 | A runtime using `containers`, `routes`, `empty_dir_mounts` or `pvc` is in a format 1.0 bundle (`version_major` ≥ 1). Enforced by the reader as M26. |
 | RT2 | `containers` and the single-image keys `image`, `ports`, `resources`, `readiness` are mutually exclusive. `routes`, `empty_dir_mounts` and `pvc` require `containers`. With `containers`, `instancing` is `shared` or `per_team` and `ttl` is non-empty text. |
 | RT3 | `containers` is a non-empty array; each `name` matches `^[a-z0-9-]+$`; names are unique. |
 | P1–P3 | Every container's `image` is digest-pinned: it ends with `@sha256:` and 64 lowercase hex digits (P1) and carries no tag (P2). |
@@ -1209,7 +1216,7 @@ same code, so the two cannot drift. A finding names its rule tag.
 | RT9 | `read_only_root_filesystem`, `inject_flag` and `inject_seed` are booleans. |
 | RT10 | `routes` is non-empty; names match `^[a-z0-9_]+$` and are unique; each `target_port` is in 1..=65535 and declared by some container; `primary` is a boolean; **at least one** route is primary. |
 | RT11 | `empty_dir_mounts` names match `^[a-z0-9-]+$` and are unique; `size_limit` is non-empty text; `mounts` is non-empty and each `container` is a declared container. |
-| RT12 | `pvc.container` is a declared container; `pvc.size`, when present, is non-empty text. |
+| RT12 | `pvc` carries `size`, `container` and `mount_path`, all required: `size` is non-empty text and `container` is a declared container. |
 | RT13 | Every `mount_path` is absolute, normalised (no empty, `.` or `..` component), at most 4096 bytes, not `/`, and neither `/ctf`, `/ctf/seed` or `/ctf/flag` nor beneath the latter two — those are where §26 injects the secret, and a volume there would shadow it. A container mounts a given path at most once across `empty_dir_mounts` and `pvc`. |
 
 #### 7.6.2 Generated-output display
@@ -1778,7 +1785,8 @@ measured against.
 | Name | Value | Meaning |
 |---|---:|---|
 | `MAGIC` | `89 43 54 46 0d 0a 1a 0a` | File signature |
-| `VERSION_MAJOR` | `0` | Major version specified here |
+| `VERSION_MAJOR` | `0` | Major version of a 0.3 bundle |
+| `VERSION_MAJOR_CONTAINERS` | `1` | Major version of a bundle that declares a container-list `runtime` (§7.6.1); the minor is `0` |
 | `VERSION_MINOR` | `3` | Minor version specified here |
 | `HEADER_LEN` | `64` | Header size, fixed for this major |
 | `SECTION_RECORD_LEN` | `128` | Section record size |
@@ -2005,9 +2013,10 @@ Rules for the editor, all normative:
 | 0.4+, `feat_incompat` feature not in use | 0.3 | Accepted |
 | 0.4+, `OPTIONAL` unknown kind | 0.3 | Accepted; the section is carried, never interpreted |
 | Manifest `spec` 2+, no `crit` | 0.3 | Accepted; unknown keys carried byte-for-byte |
-| 0.4, container-list `runtime` (`runtime_version` in `crit`) | 0.3 | Rejected (M7): a 0.3 reader does not implement `runtime_version` (§7.6.1) |
-| 0.4, single-image `runtime` only | 0.3 | Accepted; the file is byte-identical to a 0.3 file |
-| 0.3, single-image `runtime` | 0.4 | Accepted; it projects to one container `challenge` and one primary route `app` (§7.6.1) |
+| 1.0, container-list `runtime` | 0.3 | Rejected (H3): a pre-1.0 reader implements only major 0 (§7.6.1) |
+| 1.0 | 1.0 | Accepted |
+| 0.3, single-image `runtime` | 1.0 | Accepted; it projects to one container `challenge` and one primary route `app` (§7.6.1) |
+| 0.3, container-list `runtime` | 1.0 | Rejected (M26): the container list is format 1.0 |
 | Manifest `spec` 2+, unknown key in `crit` | 0.3 | Rejected (M7). The diagnostic may identify the entry's position — a number — but MUST NOT echo the key text, which is attacker-controlled manifest content (§13) |
 
 **R20, R21, R22 and T8 are conditional on `CONTAINER_V1`, and this is what the bit
@@ -2061,6 +2070,9 @@ breaking change requires a new format major version under §15, not a minor
 release. The *format* version stays 0.3 (`version_major` 0, `version_minor` 3),
 while 1.0.0 is the revision of this document and of the crates. The two numbers
 answer different questions: 1.0.0 declares the layout stable and changes no byte.
+From revision 1.1.0 the format also has a 1.0 (`version_major` 1), which has the same
+layout and is written only for a bundle that declares a container-list `runtime`
+(§7.6.1). The revision number is independent of it: readers at revision 1.x read both.
 
 | Version | Change |
 |---|---|
@@ -2093,7 +2105,7 @@ answer different questions: 1.0.0 declares the layout stable and changes no byte
 | 0.13.13 | Fourth post-release audit round. **No byte-layout change:** `version_minor` stays `3` and both goldens are byte-identical (`minimal.ctf` 4344 B, `demo.ctf` 18328 B); no header, section, footer, commitment root, or signature transcript moved. The independent Go implementation's §24 helper accepted a caller-supplied content key, so two payloads could share the zero-nonce `(key, nonce)` pair, and it never checked the envelope's `name_id`; `SealProgress` now draws a fresh 32-byte key per payload, `Open` refuses a non-zero `name_id`, and a new `DecodeProgress` enforces §24.1's exactly-two-key shape. §29.1's projection read a projected port with an unsigned accessor, so a CBOR nint vanished instead of failing the range check; a negative `runtime.ports[0].container` or `runtime.readiness.tcp` is now the policy error the text names. §29.3's origin scan matched `http://` literally, so an uppercase scheme skipped O2; scheme matching is now case-insensitive. `ctf validate` ran only the schema/semantic pass, so a document `ctf pack` refused for an out-of-range port or a zero PID limit reported `ok`; it now runs the descriptor policy pass too. Every change enforces a rule the text already stated; no change rejects a valid container, and no feature bit is spent (§15). |
 | 0.13.14 | Fifth post-release audit round. **No byte-layout change:** `version_minor` stays `3` and both goldens are byte-identical (`minimal.ctf` 4344 B, `demo.ctf` 18328 B); no header, section, footer, commitment root, or signature transcript moved. Both implementations skipped a compressed section before testing its declared totals: the independent Go implementation's `VerifyAll` verified the committed `compressed-output-cap` and `compressed-ratio-cap` fixtures clean instead of failing D1 or D2, and Rust's verification pass counted an over-cap encrypted section as merely unverifiable. The caps are a MUST on the authenticated declaration and apply to an encrypted section's totals without a key (§5.4), so both now check every non-external compressed section before the encryption or decoder skip; each then skips only what it cannot open or expand (an encrypted section without a key, an unknown-kind compressed section, or, in Go, any compressed section, since it has no zstd decoder), and only a declaration that itself breaks D1 or D2 is refused. §13 requires a tool that writes free-form manifest text to a terminal to escape control characters, but several diagnostics passed it through: `ctf validate` and `ctf pack` printed the §29.3 origin taken from `description`, `ctf run` and `ctf verify` printed the key echoed by a schema error, a gate's module-read failure quoted the document's module path, and `ctf release` printed a destination built from a sealed member's name, so a control reached the operator's terminal; all now escape with the same character set `ctf inspect` uses — C0/C1 controls, DEL, Unicode format characters (zero-width and bidi marks among them), and line/paragraph separators — rather than trusting the parser or validation to have removed the hazard, and the inspector escapes a zero-width mark in a `check_name`-valid name too. Every change enforces a rule the text already stated; no change rejects a valid container, and no feature bit is spent (§15). |
 | 1.0.0 | **2026-10-28.** v1.0.0 freeze declaration. **No byte-layout change:** `version_minor` stays `3` and both goldens are byte-identical (`minimal.ctf` 4344 B `a23cd1b3…`, `demo.ctf` 18328 B `ce1a930e…`); no header, section, footer, commitment root, or signature transcript moved. Suite 3's SLH-DSA-SHA2-128s signature role is implemented in both the Rust and Go implementations: `sig_pq = ML-DSA-65 (3309) ‖ SLH-DSA-SHA2-128s (7856) = 11165`, split at 3309, with `pk_pq = 1952 + 32 = 1984`, and all three components verified over the §8.4 transcript. The Go implementation reaches parity for zstd `comp = 1` (D1/D2 before the decoder), the §18 entitlement chain E1–E9 with the §34 trust roles, and suite 3. The authoring surface gains `external:` (design §10): each entry is validated, compiled to the manifest `external` map and an `EXTERNAL` section record, and emitted by `ctf init forensics`. Phase 5 ships in this repository: `crates/ctf-tui`, the Postgres 17 schema and `sqlx` migrations with a committed offline cache, the ingest pipeline (validate → verify → offline gate → store), the `ratatui` admin TUI (six screens plus chunk progress), the dual serving checks, and a CI database job. §14 shrinks to the two items that are external by design. **1.0.0 is the first release where the 0.3 byte layout is declared stable:** every change here adds implementation or tooling and narrows nothing, so no feature bit is spent (§15). |
-| 1.1.0 | **Format 0.4: the container-list runtime (ticket 99).** Extends `runtime` with `containers[]`, `routes[]`, `empty_dir_mounts[]`, an optional `pvc` and the per-container `inject_flag` / `inject_seed` opt-ins (§7.6.1, RT1–RT13), and `generate.outputs[].display` (§7.6.2, OD1–OD3). Adds the top-level `runtime_version` key with M26 and M27, negotiated through `crit` (§7.3) because `runtime` itself is already understood by a 0.3 reader. States in §26.3 that only an opted-in container receives `/ctf/seed` and `/ctf/flag`, and that `CTF_SEED` is flag-equivalent (§22.3). §29.1 gains `containers`, `routes`, `empty_dir_mounts` and `pvc`; §29.2 applies P1–P3 to every container image; §31 applies the base image contract per container. **No byte-layout change:** a bundle that does not negotiate `runtime_version` keeps `version_minor` `3`, and both goldens are byte-identical (`minimal.ctf` 4344 B `a23cd1b3…`, `demo.ctf` 18328 B `ce1a930e…`); a bundle that does is stamped `version_minor` `4`. A single-image `runtime` stays valid and projects to one container `challenge` with a primary route `app`. |
+| 1.1.0 | **Format 1.0: the container-list runtime (ticket 99).** Extends `runtime` with `containers[]`, `routes[]`, `empty_dir_mounts[]`, an optional `pvc` (`size`, `container` and `mount_path` all required) and the per-container `inject_flag` / `inject_seed` opt-ins (§7.6.1, RT1–RT13), and `generate.outputs[].display` (§7.6.2, OD1–OD3). **Negotiated by the major version:** a bundle that declares a container-list `runtime` is written as format 1.0 (`version_major` 1, `version_minor` 0), so every pre-1.0 reader refuses it at H3; M26 refuses a container list under a major-0 header. §4.1 and H3 accept majors 0 and 1. A reader implements both; a writer stamps 1.0 only when it must. States in §26.3 that only an opted-in container receives `/ctf/seed` and `/ctf/flag`, and that `CTF_SEED` is flag-equivalent (§22.3). §29.1 gains `containers`, `routes`, `empty_dir_mounts` and `pvc`; §29.2 applies P1–P3 to every container image; §31 applies the base image contract per container. **No byte-layout change** — format 1.0 has the 0.3 layout, and a bundle that does not use the container list keeps the 0.3 header, so both goldens are byte-identical (`minimal.ctf` 4344 B `a23cd1b3…`, `demo.ctf` 18328 B `ce1a930e…`). A single-image `runtime` stays valid and projects to one container `challenge` with a primary route `app`. The library and document revision is 1.1.0 and is independent of the format's major version. |
 
 ## 18. Entitlement records
 
@@ -2298,6 +2310,9 @@ content_key = HKDF-SHA-256(
 (§2.3): binding the minor would re-key every bundle on a spec bump that moved no
 field. Binding both ciphertexts and both public keys into `info` is what stops an
 attacker who controls one component's ciphertext from steering the derived key.
+
+The `version_major` bound is the header's, so a format 1.0 bundle (§7.6.1) seals and
+opens its envelopes under major `1`, and a 0.3 bundle under `0`.
 
 A decapsulating recipient reconstructs `pk_x25519` from `sk_x25519` and `pk_mlkem`
 from `dk_mlkem`, so the transcript is identical on both sides.

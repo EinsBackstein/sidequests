@@ -10,11 +10,14 @@ remains 0.3 while this document and the crates are revised at 1.0.0.
 
 ## [Unreleased]
 
-Format **0.4** (ticket 99, sidequests#134). Proposed release: **1.1.0** — an
-additive feature on the frozen 0.3 layout, so a minor release, not a major.
-**No byte-layout change:** a bundle that does not negotiate `runtime_version`
-keeps `version_minor` `3`, and both goldens are byte-identical (`minimal.ctf`
-4344 B `a23cd1b3…`, `demo.ctf` 18328 B `ce1a930e…`).
+Format **1.0** for the container-list runtime (ticket 99, sidequests#134). Release
+**1.1.0** — readers stay backward compatible and the change is additive to the API,
+so a minor release. This repository's convention does not tie the library's major
+version to the format's: 1.0.0 shipped format 0.3 (see the note at the top), and
+1.1.0 reads and writes both, so no library major bump is made.
+**No byte-layout change:** a bundle that does not declare a container list keeps the
+0.3 header, and both goldens are byte-identical (`minimal.ctf` 4344 B `a23cd1b3…`,
+`demo.ctf` 18328 B `ce1a930e…`).
 
 ### Added — the container-list `runtime` (spec §7.6.1)
 
@@ -23,22 +26,25 @@ keeps `version_minor` `3`, and both goldens are byte-identical (`minimal.ctf`
 `readiness` of exactly one of `http`/`tcp`/`exec`, `resources`,
 `read_only_root_filesystem` default true, `inject_flag` and `inject_seed` default
 false), `routes[]` (`name`, `target_port`, `primary`; at least one primary),
-`empty_dir_mounts[]` and an optional `pvc`. Rules RT1–RT13, plus P1–P3 on every
-container image, are checked by `ctf pack` and again by the read-time policy pass,
-through one function (`ctf_format::runtime`), and every finding carries its tag.
-A single-image `runtime` stays valid and projects to one container `challenge`
-with a primary route `app`. The ingest descriptor gains `containers`, `routes`,
-`empty_dir_mounts` and `pvc` (spec §29.1).
+`empty_dir_mounts[]` and an optional `pvc` whose `size`, `container` and
+`mount_path` are all required. Rules RT2–RT13, plus P1–P3 on every container image,
+are checked by `ctf pack` and again by the read-time policy pass, through one
+function (`ctf_format::runtime`), and every finding carries its tag. A single-image
+`runtime` stays valid and projects to one container `challenge` with a primary route
+`app`, which injects both the seed and the flag as in 0.3. The ingest descriptor
+gains `containers`, `routes`, `empty_dir_mounts` and `pvc` (spec §29.1).
 
-### Added — negotiation through `crit`
+### Added — negotiation through the format's major version
 
-A 0.3 reader already understands the key `runtime`, so `crit: [runtime]` would not
-make it refuse the new shape. A container-list bundle therefore carries a new
-top-level `runtime_version = 2` and lists it in `crit`; a 0.3 reader refuses the file
-(M7) and a 0.4 reader reads it. `runtime_version` has its own container rules, M26
-(only `2`) and M27 (needs a `runtime` map). `ctf pack` merges it with the `paths`
-entry into one `crit` array, and the writer stamps `version_minor` `4` only on a
-bundle that negotiates it.
+A bundle whose `runtime` declares `containers`, `routes`, `empty_dir_mounts` or
+`pvc` is written as **format 1.0** (`version_major` 1, `version_minor` 0). Every
+pre-1.0 reader implements only major 0 and refuses the header at H3, so none can
+carry containers it would never act on. There is no `runtime_version` key and no
+`crit` entry. H3 now accepts majors 0 and 1, both readers read both, and a
+single-image or runtime-less bundle keeps writing 0.3. **M26** refuses the contrary
+pairing: a container list under a `version_major` 0 header. Key envelopes bind the
+header's `version_major`, so a 1.0 bundle seals under 1 (the Rust writer now passes the
+bundle's major to the sealer).
 
 ### Added — `generate.outputs[].display` (spec §7.6.2)
 
@@ -56,11 +62,13 @@ as sensitive as `inject_flag` (I7). A volume over the injected paths is refused
 
 ### Added — Go parity and conformance vectors
 
-The Go implementation parses and validates the new keys (`runtime_version`,
-M26/M27, `Manifest.Runtime`, `CheckRuntime`, `CheckOutputDisplay`) and stamps the
-same minor. The corpus gains `golden/runtime-containers.ctf`, two M26/M27 hostile
-vectors and eleven policy vectors (`policy_clean` / `policy_rejects` expectations,
-asserted in both implementations by rule tag).
+The Go implementation parses and validates the new keys (`ParseHeaderMajors`, M26,
+`Manifest.Runtime`, `CheckRuntime`, `CheckOutputDisplay`) and stamps the same
+version. The corpus gains `golden/runtime-containers.ctf`, the M26 hostile vector
+`runtime-containers-in-0-3-header`, the pvc and eleven further policy vectors
+(`policy_clean` / `policy_rejects`, asserted in both implementations by rule tag),
+and `future/format-1-0-containers.ctf`, which proves a reader implementing only major
+0 refuses a 1.0 file at H3 (`refused_by_major_0_reader`).
 
 ### Changed
 

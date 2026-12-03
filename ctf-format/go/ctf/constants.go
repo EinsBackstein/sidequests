@@ -30,17 +30,24 @@ const (
 const (
 	VersionMajor = 0
 	VersionMinor = 3
-	// VersionMinorRuntimeV2 is stamped on a bundle whose manifest negotiates the
-	// container-list runtime (runtime_version, §7.6). The baseline stays 3, which
-	// keeps both goldens byte-identical; the minor is informational (§2.3).
-	VersionMinorRuntimeV2 = 4
-	SuiteDefault          = 1
+	// VersionMajorContainers and VersionMinorContainers are the format version of a
+	// bundle whose manifest declares a container-list runtime (§7.6.1): format 1.0.
+	// The byte layout is the 0.3 layout; the major version is what makes every
+	// pre-1.0 reader refuse the file at H3. The baseline stays 0.3, which keeps
+	// both goldens byte-identical.
+	VersionMajorContainers = 1
+	VersionMinorContainers = 0
+	SuiteDefault           = 1
 	// containerV1Minor is the first minor that required the CONTAINER_V1
 	// ro_compat bit. It is a fixed era boundary, not the writer's current
 	// minor: a missing bit on such a file is a feature error at any later
 	// minor, while an earlier file is genuinely an older format (§2.3).
 	containerV1Minor = 3
 )
+
+// SupportedMajors are the majors this implementation reads (H3): 0.3 files and
+// 1.0 files.
+var SupportedMajors = []uint16{VersionMajor, VersionMajorContainers}
 
 // Feature bits.
 const (

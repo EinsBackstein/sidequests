@@ -1,9 +1,12 @@
 package ctf
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"lukechampine.com/blake3"
 )
 
 const testImage = "ghcr.io/ctf/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -27,7 +30,7 @@ func listRuntime() Value {
 		txt("empty_dir_mounts", Array(MapValue(
 			txt("name", Text("scratch")), txt("size_limit", Text("64Mi")),
 			txt("mounts", Array(MapValue(txt("container", Text("web")), txt("mount_path", Text("/tmp")))))))),
-		txt("pvc", MapValue(txt("container", Text("db")), txt("mount_path", Text("/var/lib/data")))),
+		txt("pvc", MapValue(txt("size", Text("1Gi")), txt("container", Text("db")), txt("mount_path", Text("/var/lib/data")))),
 	)
 }
 
@@ -54,10 +57,7 @@ func manifestWith(extra ...Pair) *Manifest {
 	return m
 }
 
-func negotiated(rt Value) *Manifest {
-	return manifestWith(txt("runtime", rt), txt("runtime_version", Uint(2)),
-		txt("crit", Array(Text("runtime_version"))))
-}
+func negotiated(rt Value) *Manifest { return manifestWith(txt("runtime", rt)) }
 
 func ruleSet(issues []PolicyIssue) string { return strings.Join(PolicyRules(issues), ",") }
 
@@ -101,7 +101,7 @@ func TestRuntimeRules(t *testing.T) {
 		rule string
 		m    *Manifest
 	}{
-		{"not negotiated", "RT1", manifestWith(txt("runtime", listRuntime()))},
+		{"pvc without size", "RT12", negotiated(with(listRuntime(), []string{"pvc", "size"}, Text("")))},
 		{"mixed shapes", "RT2", negotiated(with(listRuntime(), []string{"image"}, Text("x")))},
 		{"duplicate name", "RT3", negotiated(with(listRuntime(), []string{"containers", "1", "name"}, Text("web")))},
 		{"tag", "P2", negotiated(with(listRuntime(), []string{"containers", "1", "image"}, Text("ghcr.io/a/b:1@sha256:"+strings.Repeat("a", 64))))},
@@ -157,34 +157,55 @@ func TestOutputDisplayRules(t *testing.T) {
 	}
 }
 
-func TestWriterStampsMinorFourOnlyWhenNegotiated(t *testing.T) {
+func TestWriterStampsFormat1_0OnlyForAContainerList(t *testing.T) {
 	plain, err := WriteBundle(manifestWith(txt("runtime", shorthandRuntime())), nil, WriteOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := Parse(plain)
-	if err != nil || b.Header.VersionMinor != VersionMinor {
-		t.Fatalf("shorthand: %v minor=%d", err, b.Header.VersionMinor)
+	if err != nil || b.Header.VersionMajor != VersionMajor || b.Header.VersionMinor != VersionMinor {
+		t.Fatalf("shorthand: %v header=%+v", err, b.Header)
 	}
-	neg, err := WriteBundle(negotiated(listRuntime()), nil, WriteOptions{})
+	list, err := WriteBundle(negotiated(listRuntime()), nil, WriteOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err = Parse(neg)
-	if err != nil || b.Header.VersionMinor != VersionMinorRuntimeV2 {
-		t.Fatalf("negotiated: %v minor=%d", err, b.Header.VersionMinor)
+	b, err = Parse(list)
+	if err != nil || b.Header.VersionMajor != 1 || b.Header.VersionMinor != 0 {
+		t.Fatalf("container list: %v header=%+v", err, b.Header)
+	}
+	// A reader that implements only major 0 — every pre-1.0 reader — refuses it at H3.
+	_, err = ParseHeaderMajors(list, []uint16{0})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Rule != "H3" {
+		t.Fatalf("major-0 reader: %v", err)
+	}
+	if _, err := ParseHeaderMajors(plain, []uint16{0}); err != nil {
+		t.Fatalf("a major-0 reader must still read the shorthand bundle: %v", err)
 	}
 }
 
-func TestRuntimeVersionRules(t *testing.T) {
-	bad := manifestWith(txt("runtime", listRuntime()), txt("runtime_version", Uint(3)),
-		txt("crit", Array(Text("runtime_version"))))
-	if err := bad.validateLocal(); err == nil || !strings.Contains(err.Error(), "M26") {
-		t.Fatalf("runtime_version 3: %v", err)
+func TestContainerListUnderAMajor0HeaderIsM26(t *testing.T) {
+	list, err := WriteBundle(negotiated(listRuntime()), nil, WriteOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	orphan := manifestWith(txt("runtime_version", Uint(2)), txt("crit", Array(Text("runtime_version"))))
-	if err := orphan.validateLocal(); err == nil || !strings.Contains(err.Error(), "M27") {
-		t.Fatalf("runtime_version without runtime: %v", err)
+	bad := append([]byte(nil), list...)
+	bad[8], bad[9] = 0, 0 // version_major = 0
+	// The commitment covers the header, so refresh it: the only defect left is M26.
+	h, err := ParseHeader(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := blake3.New(RootLen, nil)
+	hash.Write([]byte(rootLabel))
+	hash.Write(bad[:HeaderLen])
+	hash.Write(bad[h.SectionTableOff : h.SectionTableOff+uint64(h.SectionTableCount)*SectionRecordLen])
+	copy(bad[h.FooterOff:h.FooterOff+RootLen], hash.Sum(nil))
+	_, err = Parse(bad)
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Rule != "M26" {
+		t.Fatalf("want M26, got %v", err)
 	}
 }
 

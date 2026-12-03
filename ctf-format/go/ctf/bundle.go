@@ -117,6 +117,12 @@ func Parse(data []byte) (*Bundle, error) {
 	if err := m.ValidateAgainst(b.Sections); err != nil {
 		return nil, err
 	}
+	// M26: a container-list runtime is format 1.0 (§7.6.1). A header that still says
+	// major 0 is a file no 0.3 writer could have made and no 0.3 reader could have
+	// understood, so it is refused rather than read half-way.
+	if b.Header.VersionMajor < VersionMajorContainers && m.UsesContainerList() {
+		return nil, errf(CatManifest, "M26", "container-list runtime in a pre-1.0 bundle")
+	}
 	return b, nil
 }
 

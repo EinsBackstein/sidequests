@@ -253,16 +253,6 @@ pub fn manifest_for(doc: &ChallengeDoc) -> core::result::Result<Manifest, PackEr
         // reader that would ignore it refuses the file instead of unpacking flat.
         crit.push(text("paths"));
     }
-    // §7.6, RT1: a container-list runtime is listed in `crit` for the same reason. A
-    // 0.3 reader understands `runtime` and would carry the new keys without acting
-    // on them, so the negotiation key is what makes it refuse the file.
-    if doc
-        .runtime
-        .as_ref()
-        .is_some_and(crate::authoring::RuntimeSpec::uses_container_list)
-    {
-        crit.push(text(crate::runtime::RUNTIME_VERSION_KEY));
-    }
     if !crit.is_empty() {
         extra.push((text("crit"), Value::Array(crit)));
     }

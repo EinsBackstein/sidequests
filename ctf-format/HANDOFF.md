@@ -62,18 +62,19 @@ change:** `version_minor` stays `3` and both goldens are byte-identical
 (`minimal.ctf` 4344 B `a23cd1b3…`, `demo.ctf` 18328 B `ce1a930e…`). 1.0.0 is the
 first release where the 0.3 byte layout is declared stable.
 
-**Unreleased — ticket 99, format 0.4 (sidequests#134).** `runtime` gains
-`containers[]`, `routes[]`, `empty_dir_mounts[]`, `pvc` and per-container
-`inject_flag` / `inject_seed` (spec §7.6.1, RT1–RT13); `generate.outputs[].display`
-(§7.6.2); §26.3 says only an opted-in container gets `/ctf/seed` and `/ctf/flag` and
-that `CTF_SEED` is flag-equivalent. Negotiated by a new top-level `runtime_version`
-in `crit` (a 0.3 reader already understands `runtime`, so `crit: [runtime]` would not
-refuse it); `version_minor` is 4 only for a bundle that uses it, so both goldens are
+**Unreleased — ticket 99, format 1.0 (sidequests#134).** `runtime` gains
+`containers[]`, `routes[]`, `empty_dir_mounts[]`, `pvc` (`size`, `container`,
+`mount_path` all required) and per-container `inject_flag` / `inject_seed` (spec
+§7.6.1, RT1–RT13); `generate.outputs[].display` (§7.6.2); §26.3 says only an
+opted-in container gets `/ctf/seed` and `/ctf/flag` and that `CTF_SEED` is
+flag-equivalent. A bundle that declares a container list is **format 1.0**
+(`version_major` 1): every pre-1.0 reader refuses it at H3, readers accept majors 0
+and 1, and a single-image bundle keeps the 0.3 header, so both goldens are
 byte-identical. Code: `crates/ctf-format/src/runtime.rs` and `go/ctf/runtime.go`;
 vectors are emitted by `ctf-conformance`, not `spec/vectors/generate.py` (which only
-makes the primitive vectors). Proposed release 1.1.0; tagging is the maintainer's.
-Open: OD3 (inline output size) is a helper the platform applies, not yet wired into
-the offline gate.
+makes the primitive vectors). Release 1.1.0 (the library major is not tied to the
+format major); tagging is the maintainer's. Open: OD3 (inline output size) is a
+helper the platform applies, not yet wired into the offline gate.
 
 ## Where this lives
 

@@ -594,10 +594,26 @@
       "kind": "golden",
       "matrix_row": null,
       "name": "golden-runtime-containers",
-      "proves": "a bundle that negotiates runtime_version 2 with two containers, routes, an empty-dir mount and a pvc parses, is stamped 0.4, and passes every runtime rule",
+      "proves": "a format 1.0 bundle with two containers, routes, an empty-dir mount and a pvc parses and passes every runtime rule",
       "rules": [
         "§7.6",
-        "RT1"
+        "H3"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "refused_by_major_0_reader",
+        "rule": "H3"
+      },
+      "file": "future/format-1-0-containers.ctf",
+      "hardening": [],
+      "kind": "future",
+      "matrix_row": "1.0, container-list `runtime` → 0.3: Rejected (H3): a pre-1.0 reader implements only major 0",
+      "name": "future-format-1-0-containers",
+      "proves": "a format 1.0 container-list bundle parses here, and a reader that implements only major 0 refuses its header at H3",
+      "rules": [
+        "H3",
+        "§7.6.1"
       ]
     },
     {
@@ -605,44 +621,14 @@
         "error": "Manifest",
         "kind": "error"
       },
-      "file": "hostile/runtime-version-unknown.ctf",
+      "file": "hostile/runtime-containers-in-0-3-header.ctf",
       "hardening": [],
       "kind": "hostile",
       "matrix_row": null,
-      "name": "runtime-version-unknown",
-      "proves": "a runtime_version this reader does not implement is refused even though it is listed in crit",
+      "name": "runtime-containers-in-0-3-header",
+      "proves": "a container-list runtime under a version_major 0 header is refused: no 0.3 writer could have made it, so it is not read half-way",
       "rules": [
         "M26"
-      ]
-    },
-    {
-      "expectation": {
-        "error": "Manifest",
-        "kind": "error"
-      },
-      "file": "hostile/runtime-version-without-runtime.ctf",
-      "hardening": [],
-      "kind": "hostile",
-      "matrix_row": null,
-      "name": "runtime-version-without-runtime",
-      "proves": "runtime_version with no runtime map to negotiate is refused",
-      "rules": [
-        "M27"
-      ]
-    },
-    {
-      "expectation": {
-        "kind": "policy_rejects",
-        "rule": "RT1"
-      },
-      "file": "hostile/runtime-not-negotiated.ctf",
-      "hardening": [],
-      "kind": "hostile",
-      "matrix_row": null,
-      "name": "runtime-not-negotiated",
-      "proves": "containers without runtime_version and crit are reported, so a 0.3 reader cannot be left ignoring them",
-      "rules": [
-        "RT1"
       ]
     },
     {
@@ -778,6 +764,21 @@
       "proves": "a volume mounted over the injected /ctf/flag is reported: it would shadow the secret",
       "rules": [
         "RT13"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT12"
+      },
+      "file": "hostile/runtime-pvc-without-size.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-pvc-without-size",
+      "proves": "a pvc with no size is reported: size, container and mount_path are all required",
+      "rules": [
+        "RT12"
       ]
     },
     {

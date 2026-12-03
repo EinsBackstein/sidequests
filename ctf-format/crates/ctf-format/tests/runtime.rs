@@ -1,8 +1,8 @@
 //! The multi-container runtime contract (ticket 99, spec §7.6 RT1–RT13).
 //!
 //! Every rule has a rejecting case that names its tag, the shorthand still projects
-//! to one container, and a bundle that negotiates the list shape is stamped 0.4 and
-//! refused by a reader that does not implement `runtime_version`.
+//! to one container, and a bundle that uses the list shape is written as format 1.0
+//! and refused by a reader that implements only major 0 (H3).
 
 #![allow(
     clippy::unwrap_used,
@@ -12,7 +12,7 @@
 )]
 
 use ctf_format::authoring::ChallengeDoc;
-use ctf_format::{Bundle, Manifest, pack, policy, runtime};
+use ctf_format::{Bundle, Header, pack, policy, runtime};
 
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -130,41 +130,34 @@ fn a_single_image_runtime_projects_to_one_challenge_container_with_an_app_route(
 }
 
 #[test]
-fn a_single_image_bundle_is_not_negotiated_and_keeps_minor_3() {
+fn a_single_image_bundle_keeps_the_0_3_header() {
     let doc = ChallengeDoc::from_yaml(&single_yaml()).unwrap();
     let (bytes, _) = pack::pack_with_descriptor(&doc, 1).unwrap();
     let bundle = Bundle::parse(&bytes).unwrap();
+    assert_eq!(bundle.header.version_major, ctf_format::VERSION_MAJOR);
     assert_eq!(bundle.header.version_minor, ctf_format::VERSION_MINOR);
-    assert!(
-        bundle
-            .manifest
-            .value()
-            .get(runtime::RUNTIME_VERSION_KEY)
-            .is_none()
-    );
     assert!(bundle.manifest.value().get("crit").is_none());
+    // A reader that implements only major 0 reads it.
+    assert!(Header::parse_for_majors(&bytes, &[0]).is_ok());
 }
 
 #[test]
-fn a_list_bundle_negotiates_runtime_version_and_is_stamped_0_4() {
+fn a_list_bundle_is_format_1_0_and_a_major_0_reader_refuses_it() {
     let doc = ChallengeDoc::from_yaml(&list_yaml()).unwrap();
     let (bytes, _) = pack::pack_with_descriptor(&doc, 1).unwrap();
     let bundle = Bundle::parse(&bytes).unwrap();
-    assert_eq!(
-        bundle.header.version_minor,
-        ctf_format::VERSION_MINOR_RUNTIME_V2
-    );
-    let value = bundle.manifest.value();
-    assert_eq!(value.get("runtime_version").unwrap().as_uint(), Some(2));
-    let crit: Vec<&str> = value
-        .get("crit")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_text())
-        .collect();
-    assert_eq!(crit, ["runtime_version"]);
+    assert_eq!(bundle.header.version_major, 1);
+    assert_eq!(bundle.header.version_minor, 0);
+    // No negotiation key and no `crit`: the major version is the negotiation.
+    assert!(bundle.manifest.value().get("runtime_version").is_none());
+    assert!(bundle.manifest.value().get("crit").is_none());
+    // H3 for a reader that implements only major 0 (every pre-1.0 reader).
+    assert!(matches!(
+        Header::parse_for_majors(&bytes, &[0]),
+        Err(ctf_format::Error::UnsupportedVersion { major: 1, minor: 0 })
+    ));
+    // This build reads both.
+    assert!(Header::parse_for_majors(&bytes, &[0, 1]).is_ok());
     // Read time: the manifest the pack produced passes every runtime rule.
     assert!(policy::check_manifest(&bundle.manifest).is_empty());
     let projected = runtime::project(&bundle.manifest).unwrap();
@@ -172,7 +165,7 @@ fn a_list_bundle_negotiates_runtime_version_and_is_stamped_0_4() {
 }
 
 #[test]
-fn paths_and_runtime_version_share_one_crit_array() {
+fn a_list_bundle_with_paths_lists_only_paths_in_crit() {
     let yaml = format!(
         "{}artifacts:\n  - {{ name: a, source: Cargo.toml, path: src/a.txt }}\n",
         list_yaml()
@@ -192,40 +185,24 @@ fn paths_and_runtime_version_share_one_crit_array() {
         .iter()
         .filter_map(|v| v.as_text())
         .collect();
-    assert_eq!(crit, ["paths", "runtime_version"]);
+    assert_eq!(crit, ["paths"]);
 }
 
 #[test]
-fn m26_an_unknown_runtime_version_is_refused() {
-    let doc = ChallengeDoc::from_yaml(&list_yaml()).unwrap();
-    let manifest = pack::manifest_for(&doc).unwrap();
-    let bytes = manifest.encode().unwrap();
-    // Re-decode through the reader with the version bumped to a value it does not
-    // implement: `runtime_version: 3` is a hard reject, not a carried key.
-    let mut value = ctf_format::cbor::Value::decode(&bytes).unwrap();
-    if let ctf_format::cbor::Value::Map(entries) = &mut value {
-        for (k, v) in entries.iter_mut() {
-            if k.as_text() == Some("runtime_version") {
-                *v = ctf_format::cbor::Value::Uint(3);
-            }
-        }
+fn a_pvc_needs_size_container_and_mount_path() {
+    for missing in [
+        "    size: 1Gi\n",
+        "    container: db\n",
+        "    mount_path: /var/lib/data\n",
+    ] {
+        let yaml = list_yaml().replacen(missing, "", 1);
+        // A missing key is a schema error, so it is rejected before `validate`.
+        assert!(
+            ChallengeDoc::from_yaml(&yaml).is_err(),
+            "pvc without `{}` must not parse",
+            missing.trim()
+        );
     }
-    assert!(Manifest::decode(&value.encode().unwrap()).is_err());
-}
-
-#[test]
-fn rt1_a_list_runtime_without_negotiation_is_reported() {
-    let doc = ChallengeDoc::from_yaml(&list_yaml()).unwrap();
-    let manifest = pack::manifest_for(&doc).unwrap();
-    let mut value = manifest.value().clone();
-    if let ctf_format::cbor::Value::Map(entries) = &mut value {
-        entries.retain(|(k, _)| !matches!(k.as_text(), Some("runtime_version" | "crit")));
-    }
-    let tags: Vec<_> = runtime::check_negotiation(&value)
-        .iter()
-        .filter_map(|i| i.rule())
-        .collect();
-    assert_eq!(tags, ["RT1", "RT1"]);
 }
 
 #[test]
@@ -321,6 +298,7 @@ fn every_rule_violation_is_rejected_with_its_tag() {
                 "    container: ghost\n    mount_path: /var/lib/data",
             ),
         ),
+        ("RT12", broken("    size: 1Gi\n", "    size: \"\"\n")),
         // RT13: mount paths.
         ("RT13", broken("mount_path: /tmp", "mount_path: tmp")),
         ("RT13", broken("mount_path: /tmp", "mount_path: /a/../b")),

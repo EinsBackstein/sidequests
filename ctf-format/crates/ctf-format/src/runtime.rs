@@ -12,9 +12,9 @@
 //!   `readiness` at the top of `runtime`. It projects to one container named
 //!   [`SHORTHAND_CONTAINER`] with one primary route [`SHORTHAND_ROUTE`], so a
 //!   consumer reads one shape.
-//! - **`containers[]`** (format 0.4): an ordered list, with `routes[]`,
-//!   `empty_dir_mounts[]` and an optional `pvc`. It is negotiated by the top-level
-//!   `runtime_version` key, which a writer lists in `crit` (RT1, §7.3).
+//! - **`containers[]`** (format 1.0): an ordered list, with `routes[]`,
+//!   `empty_dir_mounts[]` and an optional `pvc`. A bundle that uses it is written as
+//!   format 1.0, so every pre-1.0 reader refuses it at H3 (RT1, M26).
 //!
 //! The functions here read a manifest [`Value`] and never trust it: a malformed
 //! entry is reported, not panicked on, and projection skips what it cannot read so
@@ -27,13 +27,6 @@ use serde::Serialize;
 use crate::cbor::Value;
 use crate::manifest::Manifest;
 use crate::policy::{ImageRefError, PolicyIssue, check_image_ref};
-
-/// The top-level manifest key that negotiates the container-list shape (RT1).
-pub const RUNTIME_VERSION_KEY: &str = "runtime_version";
-
-/// The one `runtime_version` this build understands. Absent means the 0.3
-/// single-image shorthand.
-pub const RUNTIME_VERSION: u64 = 2;
 
 /// The container a single-image `runtime` projects to.
 pub const SHORTHAND_CONTAINER: &str = "challenge";
@@ -184,9 +177,8 @@ pub struct EmptyDirMount {
 /// The one persistent volume an instance may have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pvc {
-    /// Requested size, e.g. `1Gi`. Absent means the platform's own default.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
+    /// Requested size, e.g. `1Gi`.
+    pub size: String,
     /// A declared container name.
     pub container: String,
     /// An absolute path (RT13).
@@ -304,7 +296,7 @@ fn project_list(runtime: &Value) -> Runtime {
         .collect();
     let pvc = runtime.get("pvc").and_then(|p| {
         Some(Pvc {
-            size: p.get("size").and_then(Value::as_text).map(str::to_owned),
+            size: p.get("size").and_then(Value::as_text)?.to_owned(),
             container: p.get("container").and_then(Value::as_text)?.to_owned(),
             mount_path: p.get("mount_path").and_then(Value::as_text)?.to_owned(),
         })
@@ -472,48 +464,18 @@ fn image_rule(e: ImageRefError) -> &'static str {
     }
 }
 
-/// Check the whole manifest's runtime negotiation and shape: RT1–RT13.
+/// Check a manifest's runtime shape: RT2–RT13 and P1–P3.
+///
+/// RT1 — a container list needs format 1.0 — is the container rule M26, enforced by
+/// [`crate::Bundle::parse`] where the header is known, so it is not repeated here.
 pub fn check_manifest_runtime(manifest: &Manifest) -> Vec<PolicyIssue> {
-    let mut issues = Vec::new();
-    let Some(runtime) = manifest.declaration("runtime") else {
-        return issues;
-    };
-    if uses_container_list(runtime) {
-        issues.extend(check_negotiation(manifest.value()));
-    }
-    issues.extend(check_runtime(runtime));
-    issues
+    manifest
+        .declaration("runtime")
+        .map(check_runtime)
+        .unwrap_or_default()
 }
 
-/// RT1: a runtime that uses the container-list keys is accompanied by
-/// `runtime_version = 2` and names it in `crit`, so a 0.3 reader refuses it (§7.3).
-pub fn check_negotiation(manifest: &Value) -> Vec<PolicyIssue> {
-    let mut issues = Vec::new();
-    if manifest.get(RUNTIME_VERSION_KEY).and_then(Value::as_uint) != Some(RUNTIME_VERSION) {
-        issues.push(PolicyIssue::tagged(
-            "RT1",
-            RUNTIME_VERSION_KEY,
-            "a runtime that declares `containers`, `routes`, `empty_dir_mounts` or `pvc` needs \
-             `runtime_version: 2`",
-        ));
-    }
-    let critical = manifest
-        .get("crit")
-        .and_then(Value::as_array)
-        .is_some_and(|c| c.iter().any(|e| e.as_text() == Some(RUNTIME_VERSION_KEY)));
-    if !critical {
-        issues.push(PolicyIssue::tagged(
-            "RT1",
-            "crit",
-            "a container-list runtime must name `runtime_version` in `crit`, so a reader that \
-             predates it refuses the file instead of ignoring the containers",
-        ));
-    }
-    issues
-}
-
-/// RT2–RT13 over a bare `runtime` value. The negotiation (RT1) is a manifest-level
-/// rule and is checked by [`check_negotiation`].
+/// RT2–RT13 over a bare `runtime` value.
 pub fn check_runtime(runtime: &Value) -> Vec<PolicyIssue> {
     let mut issues = Vec::new();
     let tag = |rule: &'static str, key: String, msg: &str| PolicyIssue::tagged(rule, key, msg);
@@ -967,13 +929,18 @@ fn check_volumes(runtime: &Value, containers: &HashSet<&str>, issues: &mut Vec<P
         if pvc.as_map().is_none() {
             issues.push(PolicyIssue::tagged("RT12", "runtime.pvc", "must be a map"));
         } else {
-            if let Some(size) = pvc.get("size")
-                && size.as_text().is_none_or(str::is_empty)
+            // `size`, `container` and `mount_path` are all required: a persistent
+            // volume with no size, or one no container mounts, claims storage the
+            // platform cannot place (check_mount reports the other two).
+            if pvc
+                .get("size")
+                .and_then(Value::as_text)
+                .is_none_or(str::is_empty)
             {
                 issues.push(PolicyIssue::tagged(
                     "RT12",
                     "runtime.pvc.size",
-                    "must be non-empty text",
+                    "is required and must be non-empty text",
                 ));
             }
             check_mount(pvc, "runtime.pvc", "RT12", containers, &mut mounted, issues);

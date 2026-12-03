@@ -35,7 +35,7 @@ The §10 reader procedure, steps 1–8:
 | Header (§4) | H1–H14, including the H14-first ordering and `version_minor` left unvalidated |
 | Section records (§5) | R1–R22 |
 | Section table (§6) | T1–T8, including zero padding and `CONTAINER_V1` gating |
-| Manifest (§7) | canonical CBOR decode/encode, M1–M27, `crit`, `paths`, `external`, `runtime_version` |
+| Manifest (§7) | canonical CBOR decode/encode, M1–M26 (M26: a container list needs format 1.0), `crit`, `paths`, `external` |
 | Runtime contract (§7.6.1, ticket 99) | `Manifest.Runtime` projection, `CheckRuntime` (RT1–RT13, P1–P3), `CheckOutputDisplay` (OD1–OD2), `CheckInlineOutput` (OD3) |
 | Footer (§8) | F1–F10, commitment root, signature slot parsing and transcript |
 | Chunk index (§9) | C1–C8, verified lazily on use, external streaming verification |

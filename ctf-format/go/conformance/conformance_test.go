@@ -107,6 +107,14 @@ func (c rawCase) normalize(dir string) (conformanceCase, error) {
 		out.Expect = "reject"
 	case "rejects_on_serve", "serve_error", "chunk_index_error":
 		out.Expect = "onserve"
+	case "refused_by_major_0_reader":
+		// This implementation reads the file; a reader implementing only major 0
+		// must refuse its header at H3.
+		out.Expect = "major0"
+		out.Rule = ""
+		if c.Expectation != nil {
+			out.Rule = c.Expectation.Rule
+		}
 	case "policy_clean", "policy_rejects":
 		// The bundle parses; the §7.6 runtime and display checks decide. The rule
 		// is the one the platform finding must carry, empty for a clean bundle.
@@ -384,6 +392,21 @@ func discover() ([]conformanceCase, error) {
 	return cases, nil
 }
 
+// checkMajor0Reader proves the version gate: this implementation parses the file,
+// and the header check of a reader that implements only major 0 — every pre-1.0
+// reader — fails with the vector's rule (H3).
+func checkMajor0Reader(t *testing.T, c conformanceCase, data []byte) {
+	t.Helper()
+	if _, err := cf.Parse(data); err != nil {
+		t.Fatalf("expected this implementation to read the file: %v", err)
+	}
+	_, err := cf.ParseHeaderMajors(data, []uint16{0})
+	var ce *cf.Error
+	if !errors.As(err, &ce) || ce.Rule != c.Rule {
+		t.Fatalf("a major-0 reader must refuse the header with %s, got %v", c.Rule, err)
+	}
+}
+
 // checkPolicy parses the bundle — the container reader only carries `runtime`
 // (§7.6) — and then applies the runtime and output-display rules, expecting either
 // no finding or one carrying the vector's rule tag.
@@ -547,6 +570,8 @@ func TestConformanceVectors(t *testing.T) {
 				checkOnServe(t, c, data)
 			case "policy":
 				checkPolicy(t, c, data)
+			case "major0":
+				checkMajor0Reader(t, c, data)
 			default:
 				t.Fatalf("bad expectation %q", c.Expect)
 			}

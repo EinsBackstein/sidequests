@@ -14,13 +14,6 @@ import (
 // manifest. Findings carry the spec's rule tag, because the tag is what two
 // implementations are compared on.
 
-// RuntimeVersionKey is the top-level manifest key that negotiates the
-// container-list shape (RT1, M26, M27).
-const RuntimeVersionKey = "runtime_version"
-
-// RuntimeVersion is the one runtime_version this implementation understands.
-const RuntimeVersion uint64 = 2
-
 // ShorthandContainer and ShorthandRoute name what a single-image runtime
 // projects to (§7.6).
 const (
@@ -114,7 +107,7 @@ type EmptyDirMount struct {
 
 // PVC is the instance's persistent volume.
 type PVC struct {
-	Size      string `json:"size,omitempty"`
+	Size      string `json:"size"`
 	Container string `json:"container"`
 	MountPath string `json:"mount_path"`
 }
@@ -372,9 +365,9 @@ func projectList(rt Value) *Runtime {
 		c, cok := p.textOf("container")
 		path, pok := p.textOf("mount_path")
 		if cok && pok {
-			pvc := &PVC{Container: c, MountPath: path}
-			pvc.Size, _ = p.textOf("size")
-			out.PVC = pvc
+			if size, ok := p.textOf("size"); ok {
+				out.PVC = &PVC{Size: size, Container: c, MountPath: path}
+			}
 		}
 	}
 	return out
@@ -477,38 +470,15 @@ func MountPathProblem(p string) string {
 	return ""
 }
 
-// CheckRuntime applies RT1–RT13 to the manifest's runtime. A manifest with no
-// runtime has no findings.
+// CheckRuntime applies RT2–RT13 and P1–P2 to the manifest's runtime. A manifest
+// with no runtime has no findings. RT1 — a container list needs format 1.0 — is the
+// container rule M26, enforced by Parse where the header is known.
 func (m *Manifest) CheckRuntime() []PolicyIssue {
 	rt, ok := m.runtimeValue()
 	if !ok {
 		return nil
 	}
-	var issues []PolicyIssue
-	if m.UsesContainerList() {
-		issues = append(issues, m.checkNegotiation()...)
-	}
-	return append(issues, checkRuntimeValue(rt)...)
-}
-
-func (m *Manifest) checkNegotiation() []PolicyIssue {
-	var issues []PolicyIssue
-	idx := m.index()
-	if v, ok := idx[RuntimeVersionKey]; !ok || v.Kind != ValueUint || v.U != RuntimeVersion {
-		issues = append(issues, PolicyIssue{"RT1", RuntimeVersionKey,
-			"a runtime that declares `containers`, `routes`, `empty_dir_mounts` or `pvc` needs `runtime_version: 2`"})
-	}
-	critical := false
-	for _, e := range idx["crit"].A {
-		if e.Kind == ValueText && e.T == RuntimeVersionKey {
-			critical = true
-		}
-	}
-	if !critical {
-		issues = append(issues, PolicyIssue{"RT1", "crit",
-			"a container-list runtime must name `runtime_version` in `crit`"})
-	}
-	return issues
+	return checkRuntimeValue(rt)
 }
 
 func checkRuntimeValue(rt Value) []PolicyIssue {
@@ -783,8 +753,10 @@ func checkVolumes(rt Value, containers map[string]bool) []PolicyIssue {
 		if pvc.Kind != ValueMap {
 			issues = append(issues, PolicyIssue{"RT12", "runtime.pvc", "must be a map"})
 		} else {
-			if s, ok := pvc.get("size"); ok && (s.Kind != ValueText || s.T == "") {
-				issues = append(issues, PolicyIssue{"RT12", "runtime.pvc.size", "must be non-empty text"})
+			// size, container and mount_path are all required (mount reports the
+			// other two).
+			if s, _ := pvc.textOf("size"); s == "" {
+				issues = append(issues, PolicyIssue{"RT12", "runtime.pvc.size", "is required and must be non-empty text"})
 			}
 			mount(pvc, "runtime.pvc", "RT12")
 		}

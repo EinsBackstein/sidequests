@@ -88,7 +88,7 @@ func knownManifestKey(k string) bool {
 	switch k {
 	case "spec", "id", "name", "names", "paths", "version", "category",
 		"description", "crit", "external", "flag", "generate", "runtime",
-		"sealed", "verify", "platform", "runtime_version":
+		"sealed", "verify", "platform":
 		return true
 	}
 	return false
@@ -182,14 +182,6 @@ func (m *Manifest) validateLocal() error {
 		seen[e.T] = struct{}{}
 	}
 
-	if v, ok := idx[RuntimeVersionKey]; ok {
-		if v.Kind != ValueUint || v.U != RuntimeVersion {
-			return errf(CatManifest, "M26", "runtime_version is not the unsigned integer 2")
-		}
-		if rt, ok := idx["runtime"]; !ok || rt.Kind != ValueMap {
-			return errf(CatManifest, "M27", "runtime_version is present but runtime is absent or not a map")
-		}
-	}
 	if err := validateExternal(idx); err != nil {
 		return err
 	}
