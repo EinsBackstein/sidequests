@@ -539,26 +539,19 @@ func checkRuntimeValue(rt Value) []PolicyIssue {
 		add("RT3", "runtime.containers", "must be a non-empty array")
 	}
 
-	var names []string
-	var declared []uint16
+	// Sets, not slices: a hostile pod may declare a million containers, and a
+	// linear scan per entry would be quadratic.
+	names := map[string]bool{}
+	declared := map[uint16]bool{}
 	for i, c := range containers.A {
-		issues = append(issues, checkContainer(c, i, &names, &declared)...)
+		issues = append(issues, checkContainer(c, i, names, declared)...)
 	}
 	issues = append(issues, checkRoutes(rt, declared)...)
 	issues = append(issues, checkVolumes(rt, names)...)
 	return issues
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-func checkContainer(c Value, i int, names *[]string, declared *[]uint16) []PolicyIssue {
+func checkContainer(c Value, i int, names map[string]bool, declared map[uint16]bool) []PolicyIssue {
 	var issues []PolicyIssue
 	key := func(f string) string {
 		if f == "" {
@@ -572,10 +565,10 @@ func checkContainer(c Value, i int, names *[]string, declared *[]uint16) []Polic
 		return issues
 	}
 	if n, ok := c.textOf("name"); ok && nameOK(n, false) {
-		if contains(*names, n) {
+		if names[n] {
 			add("RT3", "name", "is not unique")
 		}
-		*names = append(*names, n)
+		names[n] = true
 	} else {
 		add("RT3", "name", "must be text matching ^[a-z0-9-]+$")
 	}
@@ -629,7 +622,7 @@ func checkContainer(c Value, i int, names *[]string, declared *[]uint16) []Polic
 					add("RT6", "ports["+itoa(j)+"]", "duplicates a port of this container")
 				}
 				seen[pp{port, proto}] = true
-				*declared = append(*declared, port)
+				declared[port] = true
 			}
 		}
 	}
@@ -700,32 +693,28 @@ func checkResources(r Value, key string) []PolicyIssue {
 	return issues
 }
 
-func checkRoutes(rt Value, declared []uint16) []PolicyIssue {
+func checkRoutes(rt Value, declared map[uint16]bool) []PolicyIssue {
 	var issues []PolicyIssue
 	routes := arrayOf(rt, "routes")
 	if len(routes) == 0 {
 		return []PolicyIssue{{"RT10", "runtime.routes", "a container-list runtime declares at least one route"}}
 	}
-	var seen []string
+	seen := map[string]bool{}
 	primary := false
 	for i, r := range routes {
 		key := func(f string) string { return "runtime.routes[" + itoa(i) + "]." + f }
 		if n, ok := r.textOf("name"); ok && nameOK(n, true) {
-			if contains(seen, n) {
+			if seen[n] {
 				issues = append(issues, PolicyIssue{"RT10", key("name"), "is not unique"})
 			}
-			seen = append(seen, n)
+			seen[n] = true
 		} else {
 			issues = append(issues, PolicyIssue{"RT10", key("name"), "must be text matching ^[a-z0-9_]+$"})
 		}
 		if p, ok := portOfKey(r, "target_port"); !ok {
 			issues = append(issues, PolicyIssue{"RT10", key("target_port"), "must be a port in 1..=65535"})
 		} else {
-			found := false
-			for _, d := range declared {
-				found = found || d == p
-			}
-			if !found {
+			if !declared[p] {
 				issues = append(issues, PolicyIssue{"RT10", key("target_port"), "is not a port any container declares"})
 			}
 		}
@@ -741,12 +730,12 @@ func checkRoutes(rt Value, declared []uint16) []PolicyIssue {
 	return issues
 }
 
-func checkVolumes(rt Value, containers []string) []PolicyIssue {
+func checkVolumes(rt Value, containers map[string]bool) []PolicyIssue {
 	var issues []PolicyIssue
 	mounted := map[[2]string]bool{}
 	mount := func(m Value, key, rule string) {
 		name, _ := m.textOf("container")
-		if !contains(containers, name) {
+		if !containers[name] {
 			issues = append(issues, PolicyIssue{rule, key + ".container", "must name a declared container"})
 			return
 		}
@@ -767,14 +756,14 @@ func checkVolumes(rt Value, containers []string) []PolicyIssue {
 		if dirs.Kind != ValueArray {
 			issues = append(issues, PolicyIssue{"RT11", "runtime.empty_dir_mounts", "must be an array"})
 		}
-		var seen []string
+		seen := map[string]bool{}
 		for i, d := range dirs.A {
 			key := "runtime.empty_dir_mounts[" + itoa(i) + "]"
 			if n, ok := d.textOf("name"); ok && nameOK(n, false) {
-				if contains(seen, n) {
+				if seen[n] {
 					issues = append(issues, PolicyIssue{"RT11", key + ".name", "is not unique"})
 				}
-				seen = append(seen, n)
+				seen[n] = true
 			} else {
 				issues = append(issues, PolicyIssue{"RT11", key + ".name", "must be text matching ^[a-z0-9-]+$"})
 			}

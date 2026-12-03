@@ -20,7 +20,7 @@
 //! entry is reported, not panicked on, and projection skips what it cannot read so
 //! validation is the only place a problem is named.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 
@@ -578,8 +578,10 @@ pub fn check_runtime(runtime: &Value) -> Vec<PolicyIssue> {
         ));
     }
 
-    let mut names: Vec<&str> = Vec::new();
-    let mut declared_ports: Vec<u16> = Vec::new();
+    // Sets, not vectors: a hostile pod may declare a million containers, and a
+    // linear `contains` per entry would buy quadratic comparisons (manifest.rs, M16).
+    let mut names: HashSet<&str> = HashSet::new();
+    let mut declared_ports: HashSet<u16> = HashSet::new();
     for (i, c) in list.iter().enumerate() {
         check_container(c, i, &mut names, &mut declared_ports, &mut issues);
     }
@@ -592,8 +594,8 @@ pub fn check_runtime(runtime: &Value) -> Vec<PolicyIssue> {
 fn check_container<'a>(
     c: &'a Value,
     i: usize,
-    names: &mut Vec<&'a str>,
-    declared_ports: &mut Vec<u16>,
+    names: &mut HashSet<&'a str>,
+    declared_ports: &mut HashSet<u16>,
     issues: &mut Vec<PolicyIssue>,
 ) {
     let key = |field: &str| format!("runtime.containers[{i}].{field}");
@@ -604,10 +606,9 @@ fn check_container<'a>(
 
     match c.get("name").and_then(Value::as_text) {
         Some(n) if name_ok(n, false) => {
-            if names.contains(&n) {
+            if !names.insert(n) {
                 issues.push(PolicyIssue::tagged("RT3", key("name"), "is not unique"));
             }
-            names.push(n);
         }
         _ => issues.push(PolicyIssue::tagged(
             "RT3",
@@ -673,21 +674,20 @@ fn check_container<'a>(
         match ports.as_array() {
             None => issues.push(PolicyIssue::tagged("RT6", key("ports"), "must be an array")),
             Some(list) => {
-                let mut seen: Vec<(u16, &str)> = Vec::new();
+                let mut seen: HashSet<(u16, &str)> = HashSet::new();
                 for (j, p) in list.iter().enumerate() {
                     let port = p.get("container").and_then(port_of);
                     let proto = p.get("protocol").and_then(Value::as_text);
                     match (port, proto) {
                         (Some(port), Some(proto @ ("tcp" | "udp"))) => {
-                            if seen.contains(&(port, proto)) {
+                            if !seen.insert((port, proto)) {
                                 issues.push(PolicyIssue::tagged(
                                     "RT6",
                                     key(&format!("ports[{j}]")),
                                     "duplicates a port of this container",
                                 ));
                             }
-                            seen.push((port, proto));
-                            declared_ports.push(port);
+                            declared_ports.insert(port);
                         }
                         _ => issues.push(PolicyIssue::tagged(
                             "RT6",
@@ -796,7 +796,7 @@ fn check_resources(r: &Value, key: &str, issues: &mut Vec<PolicyIssue>) {
     }
 }
 
-fn check_routes(runtime: &Value, declared_ports: &[u16], issues: &mut Vec<PolicyIssue>) {
+fn check_routes(runtime: &Value, declared_ports: &HashSet<u16>, issues: &mut Vec<PolicyIssue>) {
     let routes = runtime
         .get("routes")
         .and_then(Value::as_array)
@@ -809,16 +809,15 @@ fn check_routes(runtime: &Value, declared_ports: &[u16], issues: &mut Vec<Policy
         ));
         return;
     }
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut primary = false;
     for (i, r) in routes.iter().enumerate() {
         let key = |field: &str| format!("runtime.routes[{i}].{field}");
         match r.get("name").and_then(Value::as_text) {
             Some(n) if name_ok(n, true) => {
-                if seen.contains(&n) {
+                if !seen.insert(n) {
                     issues.push(PolicyIssue::tagged("RT10", key("name"), "is not unique"));
                 }
-                seen.push(n);
             }
             _ => issues.push(PolicyIssue::tagged(
                 "RT10",
@@ -864,8 +863,8 @@ fn check_mount<'a>(
     c: &'a Value,
     key: &str,
     rule: &'static str,
-    containers: &[&str],
-    mounted: &mut Vec<(&'a str, &'a str)>,
+    containers: &HashSet<&str>,
+    mounted: &mut HashSet<(&'a str, &'a str)>,
     issues: &mut Vec<PolicyIssue>,
 ) {
     let name = c.get("container").and_then(Value::as_text);
@@ -892,24 +891,22 @@ fn check_mount<'a>(
             format!("{key}.mount_path"),
             why,
         ));
-    } else if mounted.contains(&(name, path)) {
+    } else if !mounted.insert((name, path)) {
         issues.push(PolicyIssue::tagged(
             "RT13",
             format!("{key}.mount_path"),
             "is already mounted in this container",
         ));
-    } else {
-        mounted.push((name, path));
     }
 }
 
-fn check_volumes(runtime: &Value, containers: &[&str], issues: &mut Vec<PolicyIssue>) {
+fn check_volumes(runtime: &Value, containers: &HashSet<&str>, issues: &mut Vec<PolicyIssue>) {
     // (container, path) pairs already mounted, across empty-dirs and the pvc.
-    let mut mounted: Vec<(&str, &str)> = Vec::new();
+    let mut mounted: HashSet<(&str, &str)> = HashSet::new();
 
     if let Some(dirs) = runtime.get("empty_dir_mounts") {
         let list = dirs.as_array().unwrap_or(&[]);
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
         if dirs.as_array().is_none() {
             issues.push(PolicyIssue::tagged(
                 "RT11",
@@ -921,14 +918,13 @@ fn check_volumes(runtime: &Value, containers: &[&str], issues: &mut Vec<PolicyIs
             let key = format!("runtime.empty_dir_mounts[{i}]");
             match d.get("name").and_then(Value::as_text) {
                 Some(n) if name_ok(n, false) => {
-                    if seen.contains(&n) {
+                    if !seen.insert(n) {
                         issues.push(PolicyIssue::tagged(
                             "RT11",
                             format!("{key}.name"),
                             "is not unique",
                         ));
                     }
-                    seen.push(n);
                 }
                 _ => issues.push(PolicyIssue::tagged(
                     "RT11",

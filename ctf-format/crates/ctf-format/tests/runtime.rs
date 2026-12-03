@@ -407,3 +407,34 @@ fn only_opted_in_containers_inject() {
     assert_eq!(seeded, ["web"]);
     assert!(descriptor.containers.iter().all(|c| !c.inject_flag));
 }
+
+/// A hostile pod must not buy quadratic comparisons from the policy pass: the
+/// duplicate-name, route and mount checks use sets (review of PR 135).
+#[test]
+fn a_pod_of_tens_of_thousands_of_containers_is_checked_in_linear_time() {
+    use ctf_format::cbor::Value;
+    let text = |s: &str| Value::Text(s.to_owned());
+    let image = format!("ghcr.io/ctf/web@{DIGEST}");
+    let containers: Vec<Value> = (0..50_000)
+        .map(|i| {
+            Value::Map(vec![
+                (text("name"), Value::Text(format!("c{i}"))),
+                (text("image"), Value::Text(image.clone())),
+            ])
+        })
+        .collect();
+    let runtime = Value::Map(vec![
+        (text("instancing"), text("shared")),
+        (text("ttl"), text("30m")),
+        (text("containers"), Value::Array(containers)),
+        (text("routes"), Value::Array(vec![])),
+    ]);
+    let started = std::time::Instant::now();
+    let issues = runtime::check_runtime(&runtime);
+    assert!(issues.iter().any(|i| i.rule() == Some("RT10")));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "the runtime check is not linear: {:?}",
+        started.elapsed()
+    );
+}

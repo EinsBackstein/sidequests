@@ -3,6 +3,7 @@ package ctf
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const testImage = "ghcr.io/ctf/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -219,4 +220,28 @@ func replaceAt(v Value, path []string, val *Value) Value {
 		return Value{Kind: ValueMap, M: out}
 	}
 	return v
+}
+
+// A hostile pod must not buy quadratic comparisons from the policy pass.
+func TestLargePodIsCheckedInLinearTime(t *testing.T) {
+	var cs []Value
+	for i := 0; i < 50000; i++ {
+		cs = append(cs, MapValue(
+			txt("name", Text("c"+itoa(i))), txt("image", Text(testImage))))
+	}
+	rt := MapValue(
+		txt("instancing", Text("shared")), txt("ttl", Text("30m")),
+		txt("containers", Array(cs...)), txt("routes", Array()))
+	start := time.Now()
+	issues := negotiated(rt).CheckRuntime()
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("not linear: %v", time.Since(start))
+	}
+	found := false
+	for _, i := range issues {
+		found = found || i.Rule == "RT10"
+	}
+	if !found {
+		t.Fatalf("expected RT10, got %v", PolicyRules(issues))
+	}
 }
