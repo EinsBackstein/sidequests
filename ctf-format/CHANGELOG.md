@@ -42,9 +42,10 @@ pre-1.0 reader implements only major 0 and refuses the header at H3, so none can
 carry containers it would never act on. There is no `runtime_version` key and no
 `crit` entry. H3 now accepts majors 0 and 1, both readers read both, and a
 single-image or runtime-less bundle keeps writing 0.3. **M26** refuses the contrary
-pairing: a container list under a `version_major` 0 header. Key envelopes bind the
-header's `version_major`, so a 1.0 bundle seals under 1 (the Rust writer now passes the
-bundle's major to the sealer).
+pairing: a container list under a `version_major` 0 header. Section key envelopes bind
+the header's `version_major`, so a 1.0 bundle seals under 1 (the Rust writer now passes
+the bundle's major to the sealer). A §24 progress payload belongs to the entitlement
+chain, not to a bundle, and always binds major 0; §24.1 now says so.
 
 ### Added — `generate.outputs[].display` (spec §7.6.2)
 

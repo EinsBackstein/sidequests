@@ -2311,8 +2311,10 @@ content_key = HKDF-SHA-256(
 field. Binding both ciphertexts and both public keys into `info` is what stops an
 attacker who controls one component's ciphertext from steering the derived key.
 
-The `version_major` bound is the header's, so a format 1.0 bundle (§7.6.1) seals and
-opens its envelopes under major `1`, and a 0.3 bundle under `0`.
+For an envelope that wraps a **section's** content key, the `version_major` bound is
+the carrying bundle's header: a format 1.0 bundle (§7.6.1) seals and opens its section
+envelopes under major `1`, and a 0.3 bundle under `0`. The envelope inside a §24
+progress payload is the exception and always binds major `0`.
 
 A decapsulating recipient reconstructs `pk_x25519` from `sk_x25519` and `pk_mlkem`
 from `dk_mlkem`, so the transcript is identical on both sides.
@@ -2751,6 +2753,12 @@ with exactly two keys:
 |---|---|---|
 | `envelope` | map | A key envelope (§21.3) whose `context` is `holder` |
 | `ct` | bstr | The progress plaintext sealed under the envelope's content key |
+
+The envelope's KEM context (§21.1) binds `version_major = 0` **always**, whatever
+the major of the bundle that carries the record. A progress payload belongs to an
+entitlement chain (§18), which has no header and outlives any one bundle: it is
+handed from holder to holder and re-embedded, so binding a bundle's major would make
+the same payload unopenable after it moves into a bundle of the other major.
 
 The envelope's `name_id` is `0`: a progress payload wraps a content key rather
 than a section's, and `0` is not a valid section identity for this purpose because
