@@ -237,6 +237,7 @@ pub fn manifest_for(doc: &ChallengeDoc) -> core::result::Result<Manifest, PackEr
             ),
         ));
     }
+    let mut crit: Vec<Value> = Vec::new();
     let paths = path_entries(doc, &names)?;
     if !paths.is_empty() {
         extra.push((
@@ -250,7 +251,10 @@ pub fn manifest_for(doc: &ChallengeDoc) -> core::result::Result<Manifest, PackEr
         ));
         // §7.2: a writer that relies on the tree SHOULD list `paths` in `crit`, so a
         // reader that would ignore it refuses the file instead of unpacking flat.
-        extra.push((text("crit"), Value::Array(vec![text("paths")])));
+        crit.push(text("paths"));
+    }
+    if !crit.is_empty() {
+        extra.push((text("crit"), Value::Array(crit)));
     }
 
     Manifest::build(&doc.id, &doc.name, &names, extra).map_err(PackError::Format)

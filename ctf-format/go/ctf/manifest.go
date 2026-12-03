@@ -127,6 +127,8 @@ func (m *Manifest) validateLocal() error {
 	if !ok {
 		return errf(CatManifest, "M4", "spec is absent")
 	}
+	// M26/M27 are evaluated with the rest of the schema; their position here keeps
+	// M4/M5 first, as the existing order does.
 	if spec.Kind != ValueUint {
 		return errf(CatManifest, "M4", "spec is not an unsigned integer")
 	}

@@ -30,6 +30,14 @@ func (h Header) MayRewrite() bool {
 // accepts legacy 0.1/0.2 headers (§4.3 note on H14, §16); callers that need the
 // container structures must check the CONTAINER_V1 bit themselves.
 func ParseHeader(b []byte) (Header, error) {
+	return ParseHeaderMajors(b, SupportedMajors)
+}
+
+// ParseHeaderMajors is ParseHeader for a reader that implements only the given
+// majors (H3). ParseHeaderMajors(b, []uint16{0}) is exactly what every pre-1.0
+// reader does, which is how a conformance vector proves such a reader refuses a
+// format 1.0 file.
+func ParseHeaderMajors(b []byte, majors []uint16) (Header, error) {
 	var h Header
 	if len(b) < HeaderLen {
 		return h, errf(CatHeader, "H1", "have %d bytes, need %d", len(b), HeaderLen)
@@ -48,7 +56,11 @@ func ParseHeader(b []byte) (Header, error) {
 	h.FeatIncompat = binary.LittleEndian.Uint32(b[40:44])
 	h.FeatROCompat = binary.LittleEndian.Uint32(b[44:48])
 
-	if h.VersionMajor != VersionMajor {
+	supported := false
+	for _, m := range majors {
+		supported = supported || m == h.VersionMajor
+	}
+	if !supported {
 		return h, errf(CatHeader, "H3", "unsupported major version %d", h.VersionMajor)
 	}
 	if h.HeaderLen != HeaderLen {

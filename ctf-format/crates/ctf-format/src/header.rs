@@ -23,7 +23,7 @@
 
 use crate::{
     Error, HEADER_LEN, MAGIC, MAX_SECTIONS, Result, SECTION_RECORD_LEN, SUPPORTED_INCOMPAT,
-    SUPPORTED_RO_COMPAT, TABLE_ALIGN, VERSION_MAJOR, all_zero, u16_at, u32_at, u64_at,
+    SUPPORTED_MAJORS, SUPPORTED_RO_COMPAT, TABLE_ALIGN, all_zero, u16_at, u32_at, u64_at,
 };
 
 const OFF_MAGIC: usize = 0;
@@ -70,6 +70,14 @@ impl Header {
     /// for that. Splitting them keeps this usable on a streaming reader that has
     /// only the first 64 bytes.
     pub fn parse(b: &[u8]) -> Result<Self> {
+        Self::parse_for_majors(b, SUPPORTED_MAJORS)
+    }
+
+    /// [`Header::parse`] for a reader that implements only `majors` (H3).
+    ///
+    /// This is how a conformance vector proves a pre-1.0 reader refuses a 1.0 file:
+    /// `parse_for_majors(bytes, &[0])` is exactly such a reader's H3.
+    pub fn parse_for_majors(b: &[u8], majors: &[u16]) -> Result<Self> {
         let need = HEADER_LEN as usize;
         if b.len() < need {
             return Err(Error::Truncated { need, got: b.len() });
@@ -87,7 +95,7 @@ impl Header {
 
         let version_major = u16_at(b, OFF_VERSION_MAJOR).ok_or_else(trunc)?;
         let version_minor = u16_at(b, OFF_VERSION_MINOR).ok_or_else(trunc)?;
-        if version_major != VERSION_MAJOR {
+        if !majors.contains(&version_major) {
             return Err(Error::UnsupportedVersion {
                 major: version_major,
                 minor: version_minor,

@@ -66,6 +66,13 @@ rule.
 | `serve_error` | parse succeeds; `section_bytes` fails with the named error |
 | `rejects_chunk_index` | parse succeeds; `chunk_index` for the named section fails |
 | `chunk_index_error` | parse succeeds; `chunk_index` fails with the named error |
+| `policy_clean` | parse succeeds and the §7.6 runtime and display checks report nothing |
+| `policy_rejects` | parse succeeds (the container only carries `runtime`) and the checks report the named rule, e.g. `RT10` |
+| `refused_by_major_0_reader` | this build parses the file, and the header check of a reader that implements only major 0 (`Header::parse_for_majors(.., &[0])`, Go `ParseHeaderMajors`) fails at H3 — the proof that a pre-1.0 reader refuses a format 1.0 file |
+
+`golden/runtime-containers.ctf` is a golden derived from the public writer rather than
+an input: `--emit` writes it, and the two input goldens (`minimal`, `demo`) are never
+rewritten.
 
 Named errors are preferred where the order is determined. A `rejects` vector is
 a deliberate admission that the mutation breaks several rules at once — or that

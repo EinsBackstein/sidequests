@@ -136,7 +136,10 @@ fn runtime_archetypes_pin_a_digest() {
         let doc = ChallengeDoc::from_yaml(challenge_yaml(&files)).unwrap();
         let runtime = doc.runtime.as_ref().expect("archetype declares `runtime`");
         assert!(
-            runtime.image.contains("@sha256:"),
+            runtime
+                .image
+                .as_deref()
+                .is_some_and(|i| i.contains("@sha256:")),
             "{archetype}: image must be digest-pinned"
         );
     }

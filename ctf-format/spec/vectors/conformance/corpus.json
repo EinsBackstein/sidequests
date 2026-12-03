@@ -584,6 +584,232 @@
         "§5.2",
         "C8"
       ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_clean"
+      },
+      "file": "golden/runtime-containers.ctf",
+      "hardening": [],
+      "kind": "golden",
+      "matrix_row": null,
+      "name": "golden-runtime-containers",
+      "proves": "a format 1.0 bundle with two containers, routes, an empty-dir mount and a pvc parses and passes every runtime rule",
+      "rules": [
+        "§7.6",
+        "H3"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "refused_by_major_0_reader",
+        "rule": "H3"
+      },
+      "file": "future/format-1-0-containers.ctf",
+      "hardening": [],
+      "kind": "future",
+      "matrix_row": "1.0, container-list `runtime` → 0.3: Rejected (H3): a pre-1.0 reader implements only major 0",
+      "name": "future-format-1-0-containers",
+      "proves": "a format 1.0 container-list bundle parses here, and a reader that implements only major 0 refuses its header at H3",
+      "rules": [
+        "H3",
+        "§7.6.1"
+      ]
+    },
+    {
+      "expectation": {
+        "error": "Manifest",
+        "kind": "error"
+      },
+      "file": "hostile/runtime-containers-in-0-3-header.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-containers-in-0-3-header",
+      "proves": "a container-list runtime under a version_major 0 header is refused: no 0.3 writer could have made it, so it is not read half-way",
+      "rules": [
+        "M26"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT2"
+      },
+      "file": "hostile/runtime-mixed-shapes.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-mixed-shapes",
+      "proves": "a top-level image next to containers is reported: the shorthand and the list never mix",
+      "rules": [
+        "RT2"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT3"
+      },
+      "file": "hostile/runtime-duplicate-container-name.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-duplicate-container-name",
+      "proves": "two containers with one name are reported",
+      "rules": [
+        "RT3"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "P2"
+      },
+      "file": "hostile/runtime-container-image-tag.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-container-image-tag",
+      "proves": "a tag next to a digest on any container image is reported",
+      "rules": [
+        "P2"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "P1"
+      },
+      "file": "hostile/runtime-container-image-unpinned.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-container-image-unpinned",
+      "proves": "a container image with no digest is reported",
+      "rules": [
+        "P1"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT5"
+      },
+      "file": "hostile/runtime-env-ctf-prefix.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-env-ctf-prefix",
+      "proves": "a static env entry in the CTF_ namespace is reported: the platform owns it",
+      "rules": [
+        "RT5"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT7"
+      },
+      "file": "hostile/runtime-two-probes.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-two-probes",
+      "proves": "a readiness map with two probes is reported: exactly one of http, tcp, exec",
+      "rules": [
+        "RT7"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT10"
+      },
+      "file": "hostile/runtime-route-undeclared-port.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-route-undeclared-port",
+      "proves": "a route whose target_port no container declares is reported",
+      "rules": [
+        "RT10"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT10"
+      },
+      "file": "hostile/runtime-no-primary-route.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-no-primary-route",
+      "proves": "routes with none primary are reported",
+      "rules": [
+        "RT10"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT13"
+      },
+      "file": "hostile/runtime-mount-over-flag.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-mount-over-flag",
+      "proves": "a volume mounted over the injected /ctf/flag is reported: it would shadow the secret",
+      "rules": [
+        "RT13"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT12"
+      },
+      "file": "hostile/runtime-pvc-without-size.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-pvc-without-size",
+      "proves": "a pvc with no size is reported: size, container and mount_path are all required",
+      "rules": [
+        "RT12"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "OD2"
+      },
+      "file": "hostile/output-display-hidden.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "output-display-hidden",
+      "proves": "a display on an output that is not player-visible is reported",
+      "rules": [
+        "OD2"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "OD1"
+      },
+      "file": "hostile/output-display-unknown.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "output-display-unknown",
+      "proves": "a display other than inline or download is reported",
+      "rules": [
+        "OD1"
+      ]
     }
   ]
 }

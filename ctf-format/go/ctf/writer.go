@@ -49,6 +49,22 @@ func (o WriteOptions) minor() uint16 {
 	return o.VersionMinor
 }
 
+// versionFor is the format version stamped on a bundle. A manifest that declares a
+// container-list runtime is format 1.0 (§7.6.1); everything else keeps the 0.3
+// baseline, which is what keeps the goldens byte-identical. An explicit
+// VersionMinor still wins over the minor, never over the major: the major is not
+// the writer's choice, because it is what gates the manifest's meaning.
+func (o WriteOptions) versionFor(m *Manifest) (major, minor uint16) {
+	if m.UsesContainerList() {
+		major, minor = VersionMajorContainers, VersionMinorContainers
+		if o.VersionMinor != 0 {
+			minor = o.VersionMinor
+		}
+		return major, minor
+	}
+	return VersionMajor, o.minor()
+}
+
 type writeSection struct {
 	rec   SectionRecord
 	plain []byte // plaintext, before comp
@@ -189,8 +205,10 @@ func WriteBundle(m *Manifest, sections []Section, opts WriteOptions) ([]byte, er
 	totalLen := footerOff + MinFooterLen
 
 	out := make([]byte, totalLen)
+	major, minor := opts.versionFor(m)
 	h := Header{
-		VersionMinor:      opts.minor(),
+		VersionMajor:      major,
+		VersionMinor:      minor,
 		HeaderLen:         HeaderLen,
 		SuiteID:           opts.suite(),
 		SectionTableCount: uint32(len(all)),

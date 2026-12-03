@@ -26,6 +26,7 @@ use serde::Serialize;
 use crate::cbor::Value;
 use crate::manifest::Manifest;
 use crate::policy::{self, PolicyIssue};
+use crate::runtime::{self, Container, EmptyDirMount, Pvc, Route};
 
 /// The reference platform's overlay namespace.
 ///
@@ -95,9 +96,29 @@ pub struct PlatformDescriptor {
     /// The readiness probe, from `runtime.readiness`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub readiness: Option<Readiness>,
+    /// The pod's containers, in order (spec §29.1, ticket 99).
+    ///
+    /// A single-image `runtime` projects to one container named `challenge`, so a
+    /// consumer reads one shape. Empty when the manifest declares no runtime.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub containers: Vec<Container>,
+    /// The instance's HTTP routes. A single-image `runtime` with a port projects to
+    /// one primary route named `app`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<Route>,
+    /// Scratch volumes, from `runtime.empty_dir_mounts`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub empty_dir_mounts: Vec<EmptyDirMount>,
+    /// The persistent volume, from `runtime.pvc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pvc: Option<Pvc>,
     /// The referrer policy the platform serves the challenge under (ticket 68).
     /// Always [`policy::DEFAULT_REFERRER_POLICY`].
     pub referrer_policy: String,
+    /// The runtime findings of [`crate::runtime`] (RT1–RT13), carried so
+    /// [`PlatformDescriptor::validate`] fails a pack on them. Not serialized.
+    #[serde(skip)]
+    pub(crate) runtime_issues: Vec<PolicyIssue>,
     /// A `runtime.ports[0].container` this struct's `u16` cannot represent.
     ///
     /// Deliberately not serialized: it exists only so [`PlatformDescriptor::validate`]
@@ -147,6 +168,9 @@ impl PlatformDescriptor {
             .and_then(value_as_port);
         let readiness_tcp_out_of_range = readiness_tcp_value.filter(|n| !(1..=65535).contains(n));
 
+        let projected = runtime::project(manifest).unwrap_or_default();
+        let runtime_issues = runtime::check_manifest_runtime(manifest);
+
         Self {
             slug: manifest.id().to_owned(),
             name: manifest.name().to_owned(),
@@ -175,7 +199,12 @@ impl PlatformDescriptor {
                 .and_then(Value::as_text)
                 .map(str::to_owned),
             readiness: runtime.and_then(readiness_of),
+            containers: projected.containers,
+            routes: projected.routes,
+            empty_dir_mounts: projected.empty_dir_mounts,
+            pvc: projected.pvc,
             referrer_policy: policy::DEFAULT_REFERRER_POLICY.to_owned(),
+            runtime_issues,
             port_out_of_range,
             readiness_tcp_out_of_range,
         }
@@ -232,6 +261,7 @@ impl PlatformDescriptor {
         {
             issues.push(PolicyIssue::new("readiness.timeout", "must not be empty"));
         }
+        issues.extend(self.runtime_issues.iter().cloned());
         issues
     }
 

@@ -8,6 +8,79 @@ From 1.0.0 the 0.3 on-disk byte layout is **frozen**. A breaking change to it
 requires a new format major version, not a minor release; the *format* version
 remains 0.3 while this document and the crates are revised at 1.0.0.
 
+## [Unreleased]
+
+## [1.1.0] — 2026-12-03
+
+Format **1.0** for the container-list runtime (ticket 99, sidequests#134). Release
+**1.1.0** — readers stay backward compatible and the change is additive to the API,
+so a minor release. This repository's convention does not tie the library's major
+version to the format's: 1.0.0 shipped format 0.3 (see the note at the top), and
+1.1.0 reads and writes both, so no library major bump is made.
+**No byte-layout change:** a bundle that does not declare a container list keeps the
+0.3 header, and both goldens are byte-identical (`minimal.ctf` 4344 B `a23cd1b3…`,
+`demo.ctf` 18328 B `ce1a930e…`).
+
+### Added — the container-list `runtime` (spec §7.6.1)
+
+`runtime` may now declare a pod: `containers[]` (ordered; `name`, digest-pinned
+`image`, `args`, static non-secret `env` without a `CTF_` prefix, `ports[]`,
+`readiness` of exactly one of `http`/`tcp`/`exec`, `resources`,
+`read_only_root_filesystem` default true, `inject_flag` and `inject_seed` default
+false), `routes[]` (`name`, `target_port`, `primary`; at least one primary),
+`empty_dir_mounts[]` and an optional `pvc` whose `size`, `container` and
+`mount_path` are all required. Rules RT2–RT13, plus P1–P3 on every container image,
+are checked by `ctf pack` and again by the read-time policy pass, through one
+function (`ctf_format::runtime`), and every finding carries its tag. A single-image
+`runtime` stays valid and projects to one container `challenge` with a primary route
+`app`, which injects both the seed and the flag as in 0.3. The ingest descriptor
+gains `containers`, `routes`, `empty_dir_mounts` and `pvc` (spec §29.1).
+
+### Added — negotiation through the format's major version
+
+A bundle whose `runtime` declares `containers`, `routes`, `empty_dir_mounts` or
+`pvc` is written as **format 1.0** (`version_major` 1, `version_minor` 0). Every
+pre-1.0 reader implements only major 0 and refuses the header at H3, so none can
+carry containers it would never act on. There is no `runtime_version` key and no
+`crit` entry. H3 now accepts majors 0 and 1, both readers read both, and a
+single-image or runtime-less bundle keeps writing 0.3. **M26** refuses the contrary
+pairing: a container list under a `version_major` 0 header. Section key envelopes bind
+the header's `version_major`, so a 1.0 bundle seals under 1 (the Rust writer now passes
+the bundle's major to the sealer). A §24 progress payload belongs to the entitlement
+chain, not to a bundle, and always binds major 0; §24.1 now says so.
+
+### Added — `generate.outputs[].display` (spec §7.6.2)
+
+`inline` or `download`, valid only on a player-visible output (OD1, OD2). OD3 — an
+inline output is UTF-8 and at most 4 KiB — can only be checked on produced bytes, so
+it ships as `check_inline_output` / `CheckInlineOutput` for the platform; the offline
+gate does not apply it in this version.
+
+### Added — §26.3 and §31: injection is opt-in per container
+
+Only a container with `inject_seed` / `inject_flag` receives `/ctf/seed` and
+`/ctf/flag` (I6). **`CTF_SEED` is flag-equivalent** under §22.3, so `inject_seed` is
+as sensitive as `inject_flag` (I7). A volume over the injected paths is refused
+(RT13), and the base image contract applies per container (B4, B5).
+
+### Added — Go parity and conformance vectors
+
+The Go implementation parses and validates the new keys (`ParseHeaderMajors`, M26,
+`Manifest.Runtime`, `CheckRuntime`, `CheckOutputDisplay`) and stamps the same
+version. The corpus gains `golden/runtime-containers.ctf`, the M26 hostile vector
+`runtime-containers-in-0-3-header`, the pvc and eleven further policy vectors
+(`policy_clean` / `policy_rejects`, asserted in both implementations by rule tag),
+and `future/format-1-0-containers.ctf`, which proves a reader implementing only major
+0 refuses a 1.0 file at H3 (`refused_by_major_0_reader`).
+
+### Changed
+
+- `RuntimeSpec` (Rust authoring API): `image`, `ports`, `resources` and `readiness`
+  are now `Option`, because the container-list shape has none of them. The YAML
+  shorthand and its diagnostics are unchanged.
+- `PolicyIssue` and `ValidationIssue` carry an optional rule tag. A tagged finding
+  prints with a leading `[RT3]`; untagged ones are unchanged.
+
 ## [1.0.0] — 2026-10-28
 
 v1.0.0 freeze. **No byte-layout change:** `version_minor` stays `3` and both

@@ -117,6 +117,7 @@ pub fn check_image_ref(image: &str) -> Result<(), ImageRefError> {
 pub struct PolicyIssue {
     key: String,
     message: String,
+    rule: Option<&'static str>,
 }
 
 impl PolicyIssue {
@@ -125,7 +126,24 @@ impl PolicyIssue {
         Self {
             key: key.into(),
             message: message.into(),
+            rule: None,
         }
+    }
+
+    /// Build an issue for `key` that names the spec rule it violates (`RT3`, `OD2`,
+    /// `P1`, …). Rules added with the runtime contract are tagged; the older
+    /// findings keep their untagged form so their output does not change.
+    pub fn tagged(rule: &'static str, key: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            message: message.into(),
+            rule: Some(rule),
+        }
+    }
+
+    /// The spec rule tag (`RT3`, `P1`, …), when the finding has one.
+    pub fn rule(&self) -> Option<&'static str> {
+        self.rule
     }
 
     /// The dotted key the issue concerns.
@@ -141,7 +159,10 @@ impl PolicyIssue {
 
 impl fmt::Display for PolicyIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "`{}`: {}", self.key, self.message)
+        match self.rule {
+            Some(rule) => write!(f, "[{rule}] `{}`: {}", self.key, self.message),
+            None => write!(f, "`{}`: {}", self.key, self.message),
+        }
     }
 }
 
@@ -245,6 +266,8 @@ pub fn check_manifest(manifest: &Manifest) -> Vec<PolicyIssue> {
     {
         issues.push(PolicyIssue::new(RUNTIME_IMAGE_KEY, e.to_string()));
     }
+    issues.extend(crate::runtime::check_manifest_runtime(manifest));
+    issues.extend(crate::runtime::check_output_display(manifest));
     if let Some(description) = manifest.description() {
         for origin in third_party_origins(description) {
             issues.push(PolicyIssue::new(

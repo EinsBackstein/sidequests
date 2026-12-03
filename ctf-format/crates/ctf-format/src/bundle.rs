@@ -134,6 +134,18 @@ impl<'a> Bundle<'a> {
         let bytes = Self::verified_bytes(file, record, header.suite_id)?;
         let manifest = Manifest::decode(&bytes)?;
         manifest.validate_against(&sections)?;
+        // M26: a container-list `runtime` is format 1.0 (§7.6.1). A header that still
+        // says major 0 is a file no 0.3 writer could have made and no 0.3 reader
+        // could have understood, so it is refused rather than read half-way.
+        if header.version_major < crate::VERSION_MAJOR_CONTAINERS
+            && manifest
+                .declaration("runtime")
+                .is_some_and(crate::runtime::uses_container_list)
+        {
+            return Err(Error::Manifest {
+                what: "manifest declares a container-list `runtime` in a pre-1.0 bundle",
+            });
+        }
 
         Ok(Self {
             file,
@@ -861,6 +873,9 @@ pub fn write_bundle(suite_id: u16, sections: &[SectionSpec<'_>]) -> Result<Vec<u
     // this writer's own read-back refuses. Failing here makes `ctf pack --suite 99` fail at pack
     // time instead of emitting such a file.
     let suite = crate::suite::suite(suite_id)?;
+    // Fixed before sealing: an envelope binds the bundle's `version_major` (§21.1),
+    // so a 1.0 bundle must be sealed under 1, not under the baseline 0.
+    let (version_major, version_minor) = declared_version(sections);
 
     if sections.len() > crate::MAX_SECTIONS as usize {
         return Err(Error::TooManySections {
@@ -890,6 +905,7 @@ pub fn write_bundle(suite_id: u16, sections: &[SectionSpec<'_>]) -> Result<Vec<u
                 sealed_bodies.push(Some(encrypt_section(
                     aead,
                     suite_id,
+                    version_major,
                     s.name_id,
                     s.chunk_size,
                     s.comp,
@@ -1079,8 +1095,8 @@ pub fn write_bundle(suite_id: u16, sections: &[SectionSpec<'_>]) -> Result<Vec<u
 
     let footer_off = u64::from(HEADER_LEN) + body.len() as u64;
     let header = Header {
-        version_major: crate::VERSION_MAJOR,
-        version_minor: crate::VERSION_MINOR,
+        version_major,
+        version_minor,
         suite_id,
         flags: 0,
         section_table_count: records.len() as u32,
@@ -1122,6 +1138,7 @@ pub fn write_bundle(suite_id: u16, sections: &[SectionSpec<'_>]) -> Result<Vec<u
 fn encrypt_section(
     aead: &dyn crate::suite::Aead,
     suite_id: u16,
+    version_major: u16,
     name_id: u16,
     chunk_size: u32,
     comp: Compression,
@@ -1166,7 +1183,7 @@ fn encrypt_section(
             &content_key,
             recipient.public_key,
             suite_id,
-            crate::VERSION_MAJOR,
+            version_major,
             name_id,
             recipient.context,
         )?);
@@ -1295,4 +1312,31 @@ fn pad_to(body: &mut Vec<u8>, align: u64) -> Result<()> {
         body.resize(body.len() + pad, 0);
     }
     Ok(())
+}
+
+/// The format version a bundle is stamped with: `(version_major, version_minor)`.
+///
+/// The baseline is 0.3 — [`crate::VERSION_MAJOR`], [`crate::VERSION_MINOR`] — so a
+/// bundle that does not use the container-list runtime keeps its exact header bytes
+/// and both goldens stay byte-identical. A manifest whose `runtime` declares
+/// `containers`, `routes`, `empty_dir_mounts` or `pvc` is stamped format 1.0
+/// (spec §7.6.1): the major version is what makes every pre-1.0 reader refuse it.
+fn declared_version(sections: &[SectionSpec<'_>]) -> (u16, u16) {
+    let containers = sections
+        .iter()
+        .filter(|s| s.kind == SectionKind::Manifest)
+        .find_map(|s| match s.payload {
+            Payload::Inline(bytes) => Value::decode(bytes).ok(),
+            _ => None,
+        })
+        .and_then(|m| m.get("runtime").map(crate::runtime::uses_container_list))
+        .unwrap_or(false);
+    if containers {
+        (
+            crate::VERSION_MAJOR_CONTAINERS,
+            crate::VERSION_MINOR_CONTAINERS,
+        )
+    } else {
+        (crate::VERSION_MAJOR, crate::VERSION_MINOR)
+    }
 }

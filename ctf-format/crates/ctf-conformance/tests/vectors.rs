@@ -17,8 +17,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ctf_conformance::{
-    Expectation, Vector, VectorKind, build_minimal_golden, catalog, corpus_json, emit,
-    fixtures_root, hardening_coverage, run, run_vectors,
+    Expectation, INPUT_GOLDENS, Vector, VectorKind, build_minimal_golden, catalog, corpus_json,
+    emit, fixtures_root, hardening_coverage, run, run_vectors,
 };
 
 #[test]
@@ -124,11 +124,11 @@ fn emit_regenerates_the_same_bytes_in_another_directory() {
 
     let derived = cases
         .iter()
-        .filter(|c| c.kind != VectorKind::Golden)
+        .filter(|c| !INPUT_GOLDENS.contains(&c.file))
         .count();
     assert_eq!(written, derived, "emit must write every derived fixture");
 
-    for case in cases.iter().filter(|c| c.kind != VectorKind::Golden) {
+    for case in cases.iter().filter(|c| !INPUT_GOLDENS.contains(&c.file)) {
         let path = dir.join(case.file);
         let emitted = std::fs::read(&path)
             .unwrap_or_else(|e| panic!("cannot read emitted {}: {e}", path.display()));
