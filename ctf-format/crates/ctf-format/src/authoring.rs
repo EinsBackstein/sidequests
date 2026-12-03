@@ -406,6 +406,20 @@ impl ChallengeDoc {
                     issues.push(ValidationIssue::new(key, "duplicate output name"));
                 }
                 seen.push(&output.name);
+                if let Some(display) = &output.display {
+                    one_of(
+                        &mut issues,
+                        &format!("generate.outputs[{i}].display"),
+                        display,
+                        &["inline", "download"],
+                    );
+                    if !output.player_visible {
+                        issues.push(ValidationIssue::new(
+                            format!("generate.outputs[{i}].display"),
+                            "display requires a player-visible output",
+                        ));
+                    }
+                }
             }
 
             // The interface and profile are versions, and 0 is not one (spec
@@ -947,14 +961,21 @@ pub struct OutputSpec {
     pub name: String,
     /// Whether the output may be served to a player.
     pub player_visible: bool,
+    /// Optional presentation for player-visible output.
+    #[serde(default)]
+    pub display: Option<String>,
 }
 
 impl OutputSpec {
     fn to_cbor(&self) -> Value {
-        map(vec![
+        let mut entries = vec![
             ("name", text(&self.name)),
             ("player_visible", Value::Bool(self.player_visible)),
-        ])
+        ];
+        if let Some(display) = &self.display {
+            entries.push(("display", text(display)));
+        }
+        map(entries)
     }
 }
 

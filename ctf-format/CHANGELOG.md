@@ -8,6 +8,15 @@ From 1.0.0 the 0.3 on-disk byte layout is **frozen**. A breaking change to it
 requires a new format major version, not a minor release; the *format* version
 remains 0.3 while this document and the crates are revised at 1.0.0.
 
+## [Unreleased]
+
+### Added
+
+- Authoring schema accepts an optional `generate.outputs[].display` of `inline`
+  or `download` for player-visible outputs. The rest of the 0.4 runtime and
+  output contract, including compatibility negotiation and inline content
+  validation, is not implemented yet (ticket 99).
+
 ## [1.0.0] — 2026-10-28
 
 v1.0.0 freeze. **No byte-layout change:** `version_minor` stays `3` and both

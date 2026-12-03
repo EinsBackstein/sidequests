@@ -82,6 +82,37 @@ fn parses_the_full_document() {
     assert_eq!(verify.live.as_ref().unwrap().interval, "5m");
 }
 
+#[test]
+fn output_display_requires_a_visible_output_and_known_mode() {
+    let visible = FULL.replace(
+        "name: chal, player_visible: true",
+        "name: chal, player_visible: true, display: inline",
+    );
+    let doc = ChallengeDoc::from_yaml(&visible).unwrap();
+    assert_eq!(
+        doc.generate.as_ref().unwrap().outputs[0].display.as_deref(),
+        Some("inline")
+    );
+
+    for (old, new) in [
+        (
+            "name: chal, player_visible: true",
+            "name: chal, player_visible: true, display: unknown",
+        ),
+        (
+            "name: key.pem, player_visible: false",
+            "name: key.pem, player_visible: false, display: download",
+        ),
+    ] {
+        let doc = ChallengeDoc::from_yaml(&FULL.replace(old, new)).unwrap();
+        assert!(
+            doc.validate()
+                .iter()
+                .any(|issue| issue.key().contains(".display"))
+        );
+    }
+}
+
 /// A typo in an optional top-level key must fail, and the message must name it.
 /// This is the `visibilty` incident design §10 describes.
 #[test]
