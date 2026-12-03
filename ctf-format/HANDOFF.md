@@ -13,7 +13,7 @@ Cold-start context for whoever picks this up. Read this, then
 > decision, including cases where what shipped is deliberately *not* what a review
 > proposed.
 
-**Last updated:** 2026-10-28, at format version 0.3 / release 1.0.0. Phases 1–8
+**Last updated:** 2026-12-03, at format version 0.3 and 1.0 (container-list runtime) / release 1.1.0. Phases 1–8
 complete, including the **Phase 5 platform** (`crates/ctf-tui`), and Phase 9's
 v1.0.0 release checklist is closed. Phase 8 is complete: the **hardening audit**
 (ticket 48, `docs/HARDENING-AUDIT.md`), the **hostile-input and future-file

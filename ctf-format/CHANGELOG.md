@@ -10,6 +10,8 @@ remains 0.3 while this document and the crates are revised at 1.0.0.
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-03
+
 Format **1.0** for the container-list runtime (ticket 99, sidequests#134). Release
 **1.1.0** — readers stay backward compatible and the change is additive to the API,
 so a minor release. This repository's convention does not tie the library's major
