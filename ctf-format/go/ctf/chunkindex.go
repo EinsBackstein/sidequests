@@ -55,7 +55,7 @@ func mergeRoot(entries []ChunkHash) ChunkHash {
 // with the first leaf's global BLAKE3 chunk counter equal to counter.
 func subtreeCV(data []byte, counter uint64) ChunkHash {
 	if len(data) <= 1024 {
-		return wordsToHash(guts.ChainingValue(guts.CompressChunk(data, &guts.IV, counter, 0)))
+		return wordsToHash(guts.ChainingValue(guts.CompressSlice(data, &guts.IV, counter, 0)))
 	}
 	n := (len(data) + 1023) / 1024
 	if n&(n-1) != 0 {
@@ -73,7 +73,7 @@ func subtreeCV(data []byte, counter uint64) ChunkHash {
 		if end > len(data) {
 			end = len(data)
 		}
-		cvs[i] = wordsToHash(guts.ChainingValue(guts.CompressChunk(data[start:end], &guts.IV, counter+uint64(i), 0)))
+		cvs[i] = wordsToHash(guts.ChainingValue(guts.CompressSlice(data[start:end], &guts.IV, counter+uint64(i), 0)))
 	}
 	for len(cvs) > 1 {
 		next := make([]ChunkHash, 0, len(cvs)/2)
