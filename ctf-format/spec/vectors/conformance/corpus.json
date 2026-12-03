@@ -584,6 +584,231 @@
         "§5.2",
         "C8"
       ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_clean"
+      },
+      "file": "golden/runtime-containers.ctf",
+      "hardening": [],
+      "kind": "golden",
+      "matrix_row": null,
+      "name": "golden-runtime-containers",
+      "proves": "a bundle that negotiates runtime_version 2 with two containers, routes, an empty-dir mount and a pvc parses, is stamped 0.4, and passes every runtime rule",
+      "rules": [
+        "§7.6",
+        "RT1"
+      ]
+    },
+    {
+      "expectation": {
+        "error": "Manifest",
+        "kind": "error"
+      },
+      "file": "hostile/runtime-version-unknown.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-version-unknown",
+      "proves": "a runtime_version this reader does not implement is refused even though it is listed in crit",
+      "rules": [
+        "M26"
+      ]
+    },
+    {
+      "expectation": {
+        "error": "Manifest",
+        "kind": "error"
+      },
+      "file": "hostile/runtime-version-without-runtime.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-version-without-runtime",
+      "proves": "runtime_version with no runtime map to negotiate is refused",
+      "rules": [
+        "M27"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT1"
+      },
+      "file": "hostile/runtime-not-negotiated.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-not-negotiated",
+      "proves": "containers without runtime_version and crit are reported, so a 0.3 reader cannot be left ignoring them",
+      "rules": [
+        "RT1"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT2"
+      },
+      "file": "hostile/runtime-mixed-shapes.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-mixed-shapes",
+      "proves": "a top-level image next to containers is reported: the shorthand and the list never mix",
+      "rules": [
+        "RT2"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT3"
+      },
+      "file": "hostile/runtime-duplicate-container-name.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-duplicate-container-name",
+      "proves": "two containers with one name are reported",
+      "rules": [
+        "RT3"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "P2"
+      },
+      "file": "hostile/runtime-container-image-tag.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-container-image-tag",
+      "proves": "a tag next to a digest on any container image is reported",
+      "rules": [
+        "P2"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "P1"
+      },
+      "file": "hostile/runtime-container-image-unpinned.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-container-image-unpinned",
+      "proves": "a container image with no digest is reported",
+      "rules": [
+        "P1"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT5"
+      },
+      "file": "hostile/runtime-env-ctf-prefix.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-env-ctf-prefix",
+      "proves": "a static env entry in the CTF_ namespace is reported: the platform owns it",
+      "rules": [
+        "RT5"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT7"
+      },
+      "file": "hostile/runtime-two-probes.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-two-probes",
+      "proves": "a readiness map with two probes is reported: exactly one of http, tcp, exec",
+      "rules": [
+        "RT7"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT10"
+      },
+      "file": "hostile/runtime-route-undeclared-port.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-route-undeclared-port",
+      "proves": "a route whose target_port no container declares is reported",
+      "rules": [
+        "RT10"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT10"
+      },
+      "file": "hostile/runtime-no-primary-route.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-no-primary-route",
+      "proves": "routes with none primary are reported",
+      "rules": [
+        "RT10"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "RT13"
+      },
+      "file": "hostile/runtime-mount-over-flag.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "runtime-mount-over-flag",
+      "proves": "a volume mounted over the injected /ctf/flag is reported: it would shadow the secret",
+      "rules": [
+        "RT13"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "OD2"
+      },
+      "file": "hostile/output-display-hidden.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "output-display-hidden",
+      "proves": "a display on an output that is not player-visible is reported",
+      "rules": [
+        "OD2"
+      ]
+    },
+    {
+      "expectation": {
+        "kind": "policy_rejects",
+        "rule": "OD1"
+      },
+      "file": "hostile/output-display-unknown.ctf",
+      "hardening": [],
+      "kind": "hostile",
+      "matrix_row": null,
+      "name": "output-display-unknown",
+      "proves": "a display other than inline or download is reported",
+      "rules": [
+        "OD1"
+      ]
     }
   ]
 }

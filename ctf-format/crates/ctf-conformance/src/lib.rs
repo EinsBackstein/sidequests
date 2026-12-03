@@ -37,6 +37,7 @@
 //! observed ReservedNotZero { at: "section" }` says both what was wanted and what
 //! actually happened.
 
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -77,6 +78,9 @@ const HDR_RESERVED: usize = 48;
 /// The invented bit the future-file vectors use. Deliberately not a value this
 /// build assigns: the point is that the reader has never seen it.
 const INVENTED_FEATURE_BIT: u32 = 0x8000_0000;
+
+/// The committed input goldens: read, never emitted.
+pub const INPUT_GOLDENS: [&str; 2] = ["golden/minimal.ctf", "golden/demo.ctf"];
 
 /// What a vector asserts about the reference reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,6 +127,15 @@ pub enum Expectation {
     /// [`Bundle::parse`] must succeed and [`Bundle::chunk_index`] for `name_id`
     /// must fail with this named error.
     ChunkIndexError { name_id: u16, error: &'static str },
+    /// [`Bundle::parse`] must succeed and the runtime and output-display policy
+    /// checks of spec §7.6 (RT1–RT13, OD1–OD2) must report nothing. A bundle that
+    /// negotiates the container-list runtime and keeps every one of its rules.
+    PolicyClean,
+    /// [`Bundle::parse`] must succeed — the container reader only carries
+    /// `runtime`, §7.6 — and the policy checks must report this rule. The finding is
+    /// the platform's, not the container's, so the file is intact and the rule tag
+    /// is what two implementations are compared on.
+    PolicyRejects { rule: &'static str },
 }
 
 /// Whether a vector is a known-good bundle, a deliberately hostile mutation, or a
@@ -318,12 +331,52 @@ fn evaluate(v: Vector) -> Outcome {
         Expectation::ChunkIndexError { name_id, error } => {
             evaluate_chunk_index(v.name, kind, &v.bytes, name_id, Some(error))
         }
+        Expectation::PolicyClean => evaluate_policy(v.name, kind, &v.bytes, None),
+        Expectation::PolicyRejects { rule } => evaluate_policy(v.name, kind, &v.bytes, Some(rule)),
+    }
+}
+
+/// Every §7.6 runtime and display finding for a parsed bundle, by rule tag.
+fn policy_rules(bundle: &Bundle<'_>) -> Vec<&'static str> {
+    let mut issues = ctf_format::runtime::check_manifest_runtime(&bundle.manifest);
+    issues.extend(ctf_format::runtime::check_output_display(&bundle.manifest));
+    issues.iter().filter_map(|i| i.rule()).collect()
+}
+
+fn evaluate_policy(
+    name: &'static str,
+    kind: VectorKind,
+    bytes: &[u8],
+    expected: Option<&'static str>,
+) -> Outcome {
+    let bundle = match Bundle::parse(bytes) {
+        Ok(bundle) => bundle,
+        Err(e) => {
+            return Outcome {
+                name,
+                kind,
+                passed: false,
+                detail: format!("expected the bundle to parse, observed {e:?}"),
+            };
+        }
+    };
+    let rules = policy_rules(&bundle);
+    let passed = match expected {
+        None => rules.is_empty(),
+        Some(rule) => rules.contains(&rule),
+    };
+    Outcome {
+        name,
+        kind,
+        passed,
+        detail: format!("policy findings {rules:?}, expected {expected:?}"),
     }
 }
 
 fn kind_of(expect: Expectation) -> VectorKind {
     match expect {
         Expectation::Parses => VectorKind::Golden,
+        Expectation::PolicyClean => VectorKind::Golden,
         Expectation::ParsesReadOnly | Expectation::ParsesUnknownOptional { .. } => {
             VectorKind::Future
         }
@@ -1327,7 +1380,375 @@ fn build_cases(g: &Goldens) -> Result<Vec<Case>, String> {
         Expectation::ParsesUnknownOptional { name_id: 1 },
     ));
 
+    // ---- Runtime contract (ticket 99, spec §7.6) ---------------------------
+    // A container-list runtime is a policy matter (RT1–RT13), so most of these
+    // parse and differ only in the rule tag a checker reports. The two that are the
+    // container's own rules, M26 and M27, are refused by the reader.
+    let runtime_golden = runtime_bundle(&base_runtime(), true)?;
+    cases.push(case(
+        Meta {
+            name: "golden-runtime-containers",
+            file: "golden/runtime-containers.ctf",
+            kind: VectorKind::Golden,
+            hardening: &[],
+            rules: &["§7.6", "RT1"],
+            matrix_row: None,
+            proves: "a bundle that negotiates runtime_version 2 with two containers, routes, an empty-dir mount and a pvc parses, is stamped 0.4, and passes every runtime rule",
+        },
+        runtime_golden.clone(),
+        Expectation::PolicyClean,
+    ));
+    cases.push(case(
+        Meta {
+            name: "runtime-version-unknown",
+            file: "hostile/runtime-version-unknown.ctf",
+            kind: VectorKind::Hostile,
+            hardening: &[],
+            rules: &["M26"],
+            matrix_row: None,
+            proves: "a runtime_version this reader does not implement is refused even though it is listed in crit",
+        },
+        replace_manifest(&runtime_golden, &set_runtime_version(&runtime_golden, 3)?)?,
+        Expectation::Error("Manifest"),
+    ));
+    cases.push(case(
+        Meta {
+            name: "runtime-version-without-runtime",
+            file: "hostile/runtime-version-without-runtime.ctf",
+            kind: VectorKind::Hostile,
+            hardening: &[],
+            rules: &["M27"],
+            matrix_row: None,
+            proves: "runtime_version with no runtime map to negotiate is refused",
+        },
+        replace_manifest(&runtime_golden, &rename_runtime_key(&runtime_golden)?)?,
+        Expectation::Error("Manifest"),
+    ));
+
+    let mut policy_case = |name: &'static str,
+                           file: &'static str,
+                           rule: &'static str,
+                           proves: &'static str,
+                           bytes: Vec<u8>| {
+        cases.push(case(
+            Meta {
+                name,
+                file,
+                kind: VectorKind::Hostile,
+                hardening: &[],
+                rules: rule_slice(rule),
+                matrix_row: None,
+                proves,
+            },
+            bytes,
+            Expectation::PolicyRejects { rule },
+        ));
+    };
+    policy_case(
+        "runtime-not-negotiated",
+        "hostile/runtime-not-negotiated.ctf",
+        "RT1",
+        "containers without runtime_version and crit are reported, so a 0.3 reader cannot be left ignoring them",
+        runtime_bundle(&base_runtime(), false)?,
+    );
+    policy_case(
+        "runtime-mixed-shapes",
+        "hostile/runtime-mixed-shapes.ctf",
+        "RT2",
+        "a top-level image next to containers is reported: the shorthand and the list never mix",
+        runtime_bundle(&with(base_runtime(), "/image", json!("x")), true)?,
+    );
+    policy_case(
+        "runtime-duplicate-container-name",
+        "hostile/runtime-duplicate-container-name.ctf",
+        "RT3",
+        "two containers with one name are reported",
+        runtime_bundle(
+            &with(base_runtime(), "/containers/1/name", json!("web")),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-container-image-tag",
+        "hostile/runtime-container-image-tag.ctf",
+        "P2",
+        "a tag next to a digest on any container image is reported",
+        runtime_bundle(
+            &with(
+                base_runtime(),
+                "/containers/1/image",
+                json!(format!("ghcr.io/ctf/db:1@sha256:{}", "ab".repeat(32))),
+            ),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-container-image-unpinned",
+        "hostile/runtime-container-image-unpinned.ctf",
+        "P1",
+        "a container image with no digest is reported",
+        runtime_bundle(
+            &with(
+                base_runtime(),
+                "/containers/1/image",
+                json!("ghcr.io/ctf/db"),
+            ),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-env-ctf-prefix",
+        "hostile/runtime-env-ctf-prefix.ctf",
+        "RT5",
+        "a static env entry in the CTF_ namespace is reported: the platform owns it",
+        runtime_bundle(
+            &with(
+                base_runtime(),
+                "/containers/0/env",
+                json!({ "CTF_SEED": "00" }),
+            ),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-two-probes",
+        "hostile/runtime-two-probes.ctf",
+        "RT7",
+        "a readiness map with two probes is reported: exactly one of http, tcp, exec",
+        runtime_bundle(
+            &with(base_runtime(), "/containers/0/readiness/tcp", json!(8080)),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-route-undeclared-port",
+        "hostile/runtime-route-undeclared-port.ctf",
+        "RT10",
+        "a route whose target_port no container declares is reported",
+        runtime_bundle(
+            &with(base_runtime(), "/routes/0/target_port", json!(9999)),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-no-primary-route",
+        "hostile/runtime-no-primary-route.ctf",
+        "RT10",
+        "routes with none primary are reported",
+        runtime_bundle(
+            &with(base_runtime(), "/routes/0/primary", json!(false)),
+            true,
+        )?,
+    );
+    policy_case(
+        "runtime-mount-over-flag",
+        "hostile/runtime-mount-over-flag.ctf",
+        "RT13",
+        "a volume mounted over the injected /ctf/flag is reported: it would shadow the secret",
+        runtime_bundle(
+            &with(
+                base_runtime(),
+                "/empty_dir_mounts/0/mounts/0/mount_path",
+                json!("/ctf/flag"),
+            ),
+            true,
+        )?,
+    );
+    policy_case(
+        "output-display-hidden",
+        "hostile/output-display-hidden.ctf",
+        "OD2",
+        "a display on an output that is not player-visible is reported",
+        display_bundle(false, "inline")?,
+    );
+    policy_case(
+        "output-display-unknown",
+        "hostile/output-display-unknown.ctf",
+        "OD1",
+        "a display other than inline or download is reported",
+        display_bundle(true, "popup")?,
+    );
+
     Ok(cases)
+}
+
+/// A one-rule `rules` list with `'static` lifetime, for the policy vectors.
+fn rule_slice(rule: &'static str) -> &'static [&'static str] {
+    match rule {
+        "RT1" => &["RT1"],
+        "RT2" => &["RT2"],
+        "RT3" => &["RT3"],
+        "RT5" => &["RT5"],
+        "RT7" => &["RT7"],
+        "RT10" => &["RT10"],
+        "RT13" => &["RT13"],
+        "P1" => &["P1"],
+        "P2" => &["P2"],
+        "OD1" => &["OD1"],
+        _ => &["OD2"],
+    }
+}
+
+const RUNTIME_IMAGE: &str =
+    "ghcr.io/ctf/web@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// A valid container-list runtime: two containers, two routes, one empty-dir mount
+/// and a pvc. Variants change one value and say which rule that breaks.
+fn base_runtime() -> serde_json::Value {
+    json!({
+        "instancing": "per_team",
+        "ttl": "30m",
+        "containers": [
+            {
+                "name": "web",
+                "image": RUNTIME_IMAGE,
+                "env": { "MODE": "prod" },
+                "ports": [{ "container": 8080, "protocol": "tcp" }],
+                "readiness": { "http": { "path": "/healthz", "port": 8080 } },
+                "inject_seed": true
+            },
+            {
+                "name": "db",
+                "image": RUNTIME_IMAGE,
+                "ports": [{ "container": 5432, "protocol": "tcp" }]
+            }
+        ],
+        "routes": [
+            { "name": "app", "target_port": 8080, "primary": true },
+            { "name": "admin_panel", "target_port": 5432 }
+        ],
+        "empty_dir_mounts": [{
+            "name": "scratch",
+            "size_limit": "64Mi",
+            "mounts": [{ "container": "web", "mount_path": "/tmp" }]
+        }],
+        "pvc": { "size": "1Gi", "container": "db", "mount_path": "/var/lib/data" }
+    })
+}
+
+/// `base` with the value at JSON pointer `at` replaced (or inserted, for an object
+/// key that does not exist yet).
+fn with(mut base: serde_json::Value, at: &str, value: serde_json::Value) -> serde_json::Value {
+    let (parent, key) = at.rsplit_once('/').unwrap_or(("", at));
+    if let Some(slot) = base.pointer_mut(at) {
+        *slot = value;
+    } else if let Some(obj) = base.pointer_mut(parent).and_then(|p| p.as_object_mut()) {
+        obj.insert(key.to_owned(), value);
+    }
+    base
+}
+
+fn json_to_cbor(v: &serde_json::Value) -> ctf_format::cbor::Value {
+    use ctf_format::cbor::Value;
+    match v {
+        serde_json::Value::Null => Value::Null,
+        serde_json::Value::Bool(b) => Value::Bool(*b),
+        serde_json::Value::Number(n) => n.as_u64().map_or(Value::Null, Value::Uint),
+        serde_json::Value::String(s) => Value::Text(s.clone()),
+        serde_json::Value::Array(a) => Value::Array(a.iter().map(json_to_cbor).collect()),
+        serde_json::Value::Object(o) => Value::Map(
+            o.iter()
+                .map(|(k, v)| (Value::Text(k.clone()), json_to_cbor(v)))
+                .collect(),
+        ),
+    }
+}
+
+fn manifest_bundle(
+    extra: Vec<(ctf_format::cbor::Value, ctf_format::cbor::Value)>,
+) -> Result<Vec<u8>, String> {
+    let manifest = Manifest::build("multi-pod", "Multi Pod", &["manifest"], extra)
+        .map_err(|e| format!("build runtime manifest: {e}"))?
+        .encode()
+        .map_err(|e| format!("encode runtime manifest: {e}"))?;
+    write_bundle(
+        1,
+        &[SectionSpec::inline(
+            SectionKind::Manifest,
+            0,
+            SectionFlags::empty(),
+            &manifest,
+        )],
+    )
+    .map_err(|e| format!("write runtime bundle: {e}"))
+}
+
+/// A bundle carrying `runtime`, with or without the RT1 negotiation.
+fn runtime_bundle(runtime: &serde_json::Value, negotiate: bool) -> Result<Vec<u8>, String> {
+    use ctf_format::cbor::Value;
+    let text = |s: &str| Value::Text(s.to_owned());
+    let mut extra = vec![(text("runtime"), json_to_cbor(runtime))];
+    if negotiate {
+        extra.push((text("runtime_version"), Value::Uint(2)));
+        extra.push((text("crit"), Value::Array(vec![text("runtime_version")])));
+    }
+    manifest_bundle(extra)
+}
+
+/// A bundle whose one generator output declares `display`.
+fn display_bundle(player_visible: bool, display: &str) -> Result<Vec<u8>, String> {
+    use ctf_format::cbor::Value;
+    let generate = json!({
+        "determinism": "strict",
+        "wasm": "gen.wasm",
+        "outputs": [{ "name": "note", "player_visible": player_visible, "display": display }]
+    });
+    manifest_bundle(vec![(
+        Value::Text("generate".into()),
+        json_to_cbor(&generate),
+    )])
+}
+
+/// The manifest plaintext of `bundle`, for a same-length edit.
+fn manifest_plaintext(bundle: &[u8]) -> Result<Vec<u8>, String> {
+    let parsed = Bundle::parse(bundle).map_err(|e| format!("base bundle does not parse: {e}"))?;
+    let record = parsed
+        .sections
+        .iter()
+        .find(|r| r.kind == SectionKind::Manifest)
+        .ok_or_else(|| "base bundle has no manifest".to_string())?;
+    let start = usize::try_from(record.offset).map_err(|_| "manifest offset".to_string())?;
+    let len = usize::try_from(record.len_stored).map_err(|_| "manifest length".to_string())?;
+    bundle
+        .get(start..start + len)
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| "manifest range is outside the bundle".to_string())
+}
+
+/// The manifest with `runtime_version` set to `version` — one byte, so the length
+/// is unchanged and the commitment can be refreshed in place.
+fn set_runtime_version(bundle: &[u8], version: u8) -> Result<Vec<u8>, String> {
+    let mut manifest = manifest_plaintext(bundle)?;
+    // The key is a 15-byte text (`0x6f` + bytes) and its value the uint `0x02`. The
+    // same text also sits in `crit`, followed by something else, so match both.
+    let key = [&[0x6fu8][..], b"runtime_version", &[0x02u8]].concat();
+    let at = manifest
+        .windows(key.len())
+        .position(|w| w == key.as_slice())
+        .ok_or_else(|| "manifest has no runtime_version".to_string())?
+        + key.len()
+        - 1;
+    *manifest
+        .get_mut(at)
+        .ok_or_else(|| "manifest ends early".to_string())? = version;
+    Ok(manifest)
+}
+
+/// The manifest with the `runtime` key renamed to `runtimx`: the same length, still
+/// in canonical order, and `runtime_version` is left with nothing to negotiate.
+fn rename_runtime_key(bundle: &[u8]) -> Result<Vec<u8>, String> {
+    let mut manifest = manifest_plaintext(bundle)?;
+    let key = [&[0x67u8][..], b"runtime"].concat();
+    let at = manifest
+        .windows(key.len())
+        .position(|w| w == key.as_slice())
+        .ok_or_else(|| "manifest has no runtime key".to_string())?
+        + key.len()
+        - 1;
+    *manifest
+        .get_mut(at)
+        .ok_or_else(|| "manifest ends early".to_string())? = b'x';
+    Ok(manifest)
 }
 
 fn case(meta: Meta, bytes: Vec<u8>, expect: Expectation) -> Case {
@@ -1756,6 +2177,10 @@ fn expectation_json(expect: Expectation) -> serde_json::Value {
             "name_id": name_id,
             "error": error,
         }),
+        Expectation::PolicyClean => serde_json::json!({ "kind": "policy_clean" }),
+        Expectation::PolicyRejects { rule } => {
+            serde_json::json!({ "kind": "policy_rejects", "rule": rule })
+        }
     }
 }
 
@@ -1780,7 +2205,9 @@ pub fn emit(dir: &Path) -> Result<usize, String> {
     let cases = catalog()?;
     let mut written = 0usize;
     for case in &cases {
-        if case.kind == VectorKind::Golden {
+        // The two input goldens are never rewritten; a golden derived from the
+        // writer (the runtime golden) is emitted like any other fixture.
+        if case.kind == VectorKind::Golden && INPUT_GOLDENS.contains(&case.file) {
             continue;
         }
         let path = dir.join(case.file);

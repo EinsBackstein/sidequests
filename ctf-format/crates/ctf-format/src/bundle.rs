@@ -1080,7 +1080,7 @@ pub fn write_bundle(suite_id: u16, sections: &[SectionSpec<'_>]) -> Result<Vec<u
     let footer_off = u64::from(HEADER_LEN) + body.len() as u64;
     let header = Header {
         version_major: crate::VERSION_MAJOR,
-        version_minor: crate::VERSION_MINOR,
+        version_minor: declared_minor(sections),
         suite_id,
         flags: 0,
         section_table_count: records.len() as u32,
@@ -1295,4 +1295,27 @@ fn pad_to(body: &mut Vec<u8>, align: u64) -> Result<()> {
         body.resize(body.len() + pad, 0);
     }
     Ok(())
+}
+
+/// The `version_minor` a bundle is stamped with (spec §2.3, ticket 99).
+///
+/// The baseline is [`crate::VERSION_MINOR`], so a bundle that does not use the
+/// container-list runtime keeps its exact header bytes — both goldens depend on
+/// that. A manifest that carries `runtime_version` is stamped
+/// [`crate::VERSION_MINOR_RUNTIME_V2`]. The number is informational: a reader decides
+/// what a file needs from `crit`, never from the minor.
+fn declared_minor(sections: &[SectionSpec<'_>]) -> u16 {
+    let negotiates = sections
+        .iter()
+        .filter(|s| s.kind == SectionKind::Manifest)
+        .find_map(|s| match s.payload {
+            Payload::Inline(bytes) => Value::decode(bytes).ok(),
+            _ => None,
+        })
+        .is_some_and(|m| m.get(crate::runtime::RUNTIME_VERSION_KEY).is_some());
+    if negotiates {
+        crate::VERSION_MINOR_RUNTIME_V2
+    } else {
+        crate::VERSION_MINOR
+    }
 }

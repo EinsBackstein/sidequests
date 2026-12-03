@@ -175,6 +175,13 @@ impl ChallengeDoc {
         }
         if let Some(r) = &self.runtime {
             out.push((text("runtime"), r.to_cbor()));
+            if r.uses_container_list() {
+                // RT1: the negotiation key. `ctf pack` lists it in `crit` (§7.3).
+                out.push((
+                    text(crate::runtime::RUNTIME_VERSION_KEY),
+                    Value::Uint(crate::runtime::RUNTIME_VERSION),
+                ));
+            }
         }
         if let Some(s) = &self.sealed {
             out.push((text("sealed"), s.to_cbor()));
@@ -211,6 +218,7 @@ pub struct ValidationIssue {
     key: String,
     message: String,
     severity: Severity,
+    rule: Option<&'static str>,
 }
 
 /// Whether an issue blocks packing or is advice.
@@ -237,7 +245,27 @@ impl ValidationIssue {
             key: key.into(),
             message: message.into(),
             severity: Severity::Error,
+            rule: None,
         }
+    }
+
+    /// Build an error issue for `key` that names the spec rule it violates.
+    pub(crate) fn tagged(
+        rule: &'static str,
+        key: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            message: message.into(),
+            severity: Severity::Error,
+            rule: Some(rule),
+        }
+    }
+
+    /// The spec rule tag (`RT3`, `OD2`, …), when the finding has one.
+    pub fn rule(&self) -> Option<&'static str> {
+        self.rule
     }
 
     /// Build a warning issue for `key`.
@@ -246,6 +274,7 @@ impl ValidationIssue {
             key: key.into(),
             message: message.into(),
             severity: Severity::Warning,
+            rule: None,
         }
     }
 
@@ -272,7 +301,10 @@ impl ValidationIssue {
 
 impl fmt::Display for ValidationIssue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "`{}`: {}", self.key, self.message)
+        match self.rule {
+            Some(rule) => write!(f, "[{rule}] `{}`: {}", self.key, self.message),
+            None => write!(f, "`{}`: {}", self.key, self.message),
+        }
     }
 }
 
@@ -407,16 +439,18 @@ impl ChallengeDoc {
                 }
                 seen.push(&output.name);
                 if let Some(display) = &output.display {
-                    one_of(
-                        &mut issues,
-                        &format!("generate.outputs[{i}].display"),
-                        display,
-                        &["inline", "download"],
-                    );
-                    if !output.player_visible {
-                        issues.push(ValidationIssue::new(
+                    if !matches!(display.as_str(), "inline" | "download") {
+                        issues.push(ValidationIssue::tagged(
+                            "OD1",
                             format!("generate.outputs[{i}].display"),
-                            "display requires a player-visible output",
+                            "must be `inline` or `download`",
+                        ));
+                    }
+                    if !output.player_visible {
+                        issues.push(ValidationIssue::tagged(
+                            "OD2",
+                            format!("generate.outputs[{i}].display"),
+                            "requires a player-visible output",
                         ));
                     }
                 }
@@ -437,36 +471,72 @@ impl ChallengeDoc {
         }
 
         if let Some(r) = &self.runtime {
-            one_of(
-                &mut issues,
-                "runtime.instancing",
-                &r.instancing,
-                &["shared", "per_team"],
-            );
-            non_empty(&mut issues, "runtime.image", &r.image);
-            // Ticket 61: the image is a digest, never a tag. Checked here at
-            // authoring time, and again by the policy pass an ingest pipeline runs,
-            // so the two cannot drift.
-            if !r.image.is_empty()
-                && let Err(e) = crate::policy::check_image_ref(&r.image)
-            {
-                issues.push(ValidationIssue::new("runtime.image", e.to_string()));
+            // The container-list shape reports these two as RT2 below; the shorthand
+            // keeps its untagged 0.3 messages.
+            if !r.uses_container_list() {
+                one_of(
+                    &mut issues,
+                    "runtime.instancing",
+                    &r.instancing,
+                    &["shared", "per_team"],
+                );
+                non_empty(&mut issues, "runtime.ttl", &r.ttl);
             }
-            non_empty(&mut issues, "runtime.ttl", &r.ttl);
-            non_empty(&mut issues, "runtime.resources.cpu", &r.resources.cpu);
-            non_empty(&mut issues, "runtime.resources.memory", &r.resources.memory);
-            non_empty(
-                &mut issues,
-                "runtime.readiness.timeout",
-                &r.readiness.timeout,
-            );
-            for (i, port) in r.ports.iter().enumerate() {
+            if let Some(image) = &r.image {
+                non_empty(&mut issues, "runtime.image", image);
+                // Ticket 61: the image is a digest, never a tag. Checked here at
+                // authoring time, and again by the policy pass an ingest pipeline
+                // runs, so the two cannot drift.
+                if !image.is_empty()
+                    && let Err(e) = crate::policy::check_image_ref(image)
+                {
+                    issues.push(ValidationIssue::new("runtime.image", e.to_string()));
+                }
+            }
+            if let Some(res) = &r.resources {
+                non_empty(&mut issues, "runtime.resources.cpu", &res.cpu);
+                non_empty(&mut issues, "runtime.resources.memory", &res.memory);
+            }
+            if let Some(readiness) = &r.readiness {
+                non_empty(&mut issues, "runtime.readiness.timeout", &readiness.timeout);
+            }
+            for (i, port) in r.ports.iter().flatten().enumerate() {
                 one_of(
                     &mut issues,
                     &format!("runtime.ports[{i}].protocol"),
                     &port.protocol,
                     &["tcp", "udp"],
                 );
+            }
+            // The two shapes are exclusive, and the list shape has its own rules
+            // (spec §7.6, RT2–RT13). They run over the same CBOR the manifest will
+            // carry, through the function the read-time pass uses, so an author sees
+            // at pack time exactly what an ingest would say.
+            let cbor = r.to_cbor();
+            for issue in crate::runtime::check_runtime(&cbor) {
+                issues.push(ValidationIssue::tagged(
+                    issue.rule().unwrap_or("RT2"),
+                    issue.key(),
+                    issue.message(),
+                ));
+            }
+            if !r.uses_container_list() {
+                // The 0.3 shorthand has no serde-required keys any more, so the
+                // keys it still needs are named here.
+                for (key, present) in [
+                    ("runtime.image", r.image.is_some()),
+                    ("runtime.ports", r.ports.is_some()),
+                    ("runtime.resources", r.resources.is_some()),
+                    ("runtime.readiness", r.readiness.is_some()),
+                ] {
+                    if !present {
+                        issues.push(ValidationIssue::tagged(
+                            "RT2",
+                            key,
+                            "is required unless `containers` is declared",
+                        ));
+                    }
+                }
             }
         }
 
@@ -1090,36 +1160,375 @@ fn hex_digit(byte: u8) -> Option<u8> {
 }
 
 /// `runtime:` — the runtime contract the future orchestrator consumes (design §2).
+///
+/// Two shapes, never mixed (spec §7.6, RT2): the single-image shorthand —
+/// `image`, `ports`, `resources`, `readiness` — or `containers:` with `routes:`,
+/// `empty_dir_mounts:` and `pvc:`. `instancing` and `ttl` are required in both.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeSpec {
-    /// Digest-pinned image reference.
-    pub image: String,
-    /// Exposed ports.
-    pub ports: Vec<PortSpec>,
-    /// Resource limits.
-    pub resources: ResourcesSpec,
+    /// Digest-pinned image reference (single-image shorthand).
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Exposed ports (single-image shorthand).
+    #[serde(default)]
+    pub ports: Option<Vec<PortSpec>>,
+    /// Resource limits (single-image shorthand).
+    #[serde(default)]
+    pub resources: Option<ResourcesSpec>,
     /// `shared` or `per_team`.
     pub instancing: String,
     /// Instance lifetime, e.g. `30m`.
     pub ttl: String,
-    /// Readiness probe.
-    pub readiness: ReadinessSpec,
+    /// Readiness probe (single-image shorthand).
+    #[serde(default)]
+    pub readiness: Option<ReadinessSpec>,
+    /// The pod's containers, in order (format 0.4).
+    #[serde(default)]
+    pub containers: Option<Vec<ContainerSpec>>,
+    /// The instance's HTTP routes (format 0.4).
+    #[serde(default)]
+    pub routes: Option<Vec<RouteSpec>>,
+    /// Scratch volumes (format 0.4).
+    #[serde(default)]
+    pub empty_dir_mounts: Option<Vec<EmptyDirMountSpec>>,
+    /// The persistent volume (format 0.4).
+    #[serde(default)]
+    pub pvc: Option<PvcSpec>,
 }
 
 impl RuntimeSpec {
-    fn to_cbor(&self) -> Value {
-        map(vec![
-            ("image", text(&self.image)),
-            (
-                "ports",
-                Value::Array(self.ports.iter().map(PortSpec::to_cbor).collect()),
-            ),
-            ("resources", self.resources.to_cbor()),
+    /// Whether this runtime uses a key that only exists in the container-list shape,
+    /// and therefore needs `runtime_version` and a `crit` entry (RT1).
+    pub fn uses_container_list(&self) -> bool {
+        self.containers.is_some()
+            || self.routes.is_some()
+            || self.empty_dir_mounts.is_some()
+            || self.pvc.is_some()
+    }
+
+    pub(crate) fn to_cbor(&self) -> Value {
+        let mut entries = vec![
             ("instancing", text(&self.instancing)),
             ("ttl", text(&self.ttl)),
-            ("readiness", self.readiness.to_cbor()),
+        ];
+        if let Some(image) = &self.image {
+            entries.push(("image", text(image)));
+        }
+        if let Some(ports) = &self.ports {
+            entries.push((
+                "ports",
+                Value::Array(ports.iter().map(PortSpec::to_cbor).collect()),
+            ));
+        }
+        if let Some(resources) = &self.resources {
+            entries.push(("resources", resources.to_cbor()));
+        }
+        if let Some(readiness) = &self.readiness {
+            entries.push(("readiness", readiness.to_cbor()));
+        }
+        if let Some(containers) = &self.containers {
+            entries.push((
+                "containers",
+                Value::Array(containers.iter().map(ContainerSpec::to_cbor).collect()),
+            ));
+        }
+        if let Some(routes) = &self.routes {
+            entries.push((
+                "routes",
+                Value::Array(routes.iter().map(RouteSpec::to_cbor).collect()),
+            ));
+        }
+        if let Some(dirs) = &self.empty_dir_mounts {
+            entries.push((
+                "empty_dir_mounts",
+                Value::Array(dirs.iter().map(EmptyDirMountSpec::to_cbor).collect()),
+            ));
+        }
+        if let Some(pvc) = &self.pvc {
+            entries.push(("pvc", pvc.to_cbor()));
+        }
+        map(entries)
+    }
+}
+
+/// One `runtime.containers` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerSpec {
+    /// `^[a-z0-9-]+$`, unique.
+    pub name: String,
+    /// Digest-pinned image reference.
+    pub image: String,
+    /// Static arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Static, non-secret environment. No `CTF_` prefix.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Exposed ports.
+    #[serde(default)]
+    pub ports: Vec<PortSpec>,
+    /// Readiness probe.
+    #[serde(default)]
+    pub readiness: Option<ContainerReadinessSpec>,
+    /// Resource requests and limits.
+    #[serde(default)]
+    pub resources: Option<ContainerResourcesSpec>,
+    /// Whether the root filesystem is read-only. Absent means `true`.
+    #[serde(default)]
+    pub read_only_root_filesystem: Option<bool>,
+    /// Receive `/ctf/flag` and `CTF_FLAG` (spec §26). Default `false`.
+    #[serde(default)]
+    pub inject_flag: bool,
+    /// Receive `/ctf/seed` and `CTF_SEED` (spec §26). Default `false`.
+    #[serde(default)]
+    pub inject_seed: bool,
+}
+
+impl ContainerSpec {
+    fn to_cbor(&self) -> Value {
+        let mut entries = vec![("name", text(&self.name)), ("image", text(&self.image))];
+        if !self.args.is_empty() {
+            entries.push((
+                "args",
+                Value::Array(self.args.iter().map(|a| Value::Text(a.clone())).collect()),
+            ));
+        }
+        if !self.env.is_empty() {
+            entries.push((
+                "env",
+                Value::Map(
+                    self.env
+                        .iter()
+                        .map(|(k, v)| (text(k), Value::Text(v.clone())))
+                        .collect(),
+                ),
+            ));
+        }
+        if !self.ports.is_empty() {
+            entries.push((
+                "ports",
+                Value::Array(self.ports.iter().map(PortSpec::to_cbor).collect()),
+            ));
+        }
+        if let Some(r) = &self.readiness {
+            entries.push(("readiness", r.to_cbor()));
+        }
+        if let Some(r) = &self.resources {
+            entries.push(("resources", r.to_cbor()));
+        }
+        if let Some(b) = self.read_only_root_filesystem {
+            entries.push(("read_only_root_filesystem", Value::Bool(b)));
+        }
+        if self.inject_flag {
+            entries.push(("inject_flag", Value::Bool(true)));
+        }
+        if self.inject_seed {
+            entries.push(("inject_seed", Value::Bool(true)));
+        }
+        map(entries)
+    }
+}
+
+/// A container's readiness probe: exactly one of `http`, `tcp`, `exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerReadinessSpec {
+    /// HTTP probe.
+    #[serde(default)]
+    pub http: Option<HttpProbeSpec>,
+    /// TCP probe port.
+    #[serde(default)]
+    pub tcp: Option<u64>,
+    /// Exec probe.
+    #[serde(default)]
+    pub exec: Option<ExecProbeSpec>,
+    /// Probe timeout, e.g. `30s`.
+    #[serde(default)]
+    pub timeout: Option<String>,
+}
+
+/// `readiness.http`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpProbeSpec {
+    /// Request path, starting with `/`.
+    pub path: String,
+    /// Port probed.
+    pub port: u64,
+}
+
+/// `readiness.exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecProbeSpec {
+    /// The command and its arguments.
+    pub command: Vec<String>,
+}
+
+impl ContainerReadinessSpec {
+    fn to_cbor(&self) -> Value {
+        let mut entries = Vec::new();
+        if let Some(h) = &self.http {
+            entries.push((
+                "http",
+                map(vec![("path", text(&h.path)), ("port", Value::Uint(h.port))]),
+            ));
+        }
+        if let Some(t) = self.tcp {
+            entries.push(("tcp", Value::Uint(t)));
+        }
+        if let Some(e) = &self.exec {
+            entries.push((
+                "exec",
+                map(vec![(
+                    "command",
+                    Value::Array(e.command.iter().map(|c| Value::Text(c.clone())).collect()),
+                )]),
+            ));
+        }
+        if let Some(t) = &self.timeout {
+            entries.push(("timeout", text(t)));
+        }
+        map(entries)
+    }
+}
+
+/// A container's resource requests and limits.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContainerResourcesSpec {
+    /// CPU request, e.g. `100m`.
+    #[serde(default)]
+    pub cpu_request: Option<String>,
+    /// CPU limit.
+    #[serde(default)]
+    pub cpu_limit: Option<String>,
+    /// Memory request, e.g. `64Mi`.
+    #[serde(default)]
+    pub memory_request: Option<String>,
+    /// Memory limit.
+    #[serde(default)]
+    pub memory_limit: Option<String>,
+    /// PID limit.
+    #[serde(default)]
+    pub pids: Option<u64>,
+}
+
+impl ContainerResourcesSpec {
+    fn to_cbor(&self) -> Value {
+        let mut entries = Vec::new();
+        for (k, v) in [
+            ("cpu_request", &self.cpu_request),
+            ("cpu_limit", &self.cpu_limit),
+            ("memory_request", &self.memory_request),
+            ("memory_limit", &self.memory_limit),
+        ] {
+            if let Some(v) = v {
+                entries.push((k, text(v)));
+            }
+        }
+        if let Some(p) = self.pids {
+            entries.push(("pids", Value::Uint(p)));
+        }
+        map(entries)
+    }
+}
+
+/// One `runtime.routes` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteSpec {
+    /// `^[a-z0-9_]+$`, unique.
+    pub name: String,
+    /// A port some container declares.
+    pub target_port: u64,
+    /// Whether this is the primary origin. Default `false`.
+    #[serde(default)]
+    pub primary: bool,
+}
+
+impl RouteSpec {
+    fn to_cbor(&self) -> Value {
+        let mut entries = vec![
+            ("name", text(&self.name)),
+            ("target_port", Value::Uint(self.target_port)),
+        ];
+        if self.primary {
+            entries.push(("primary", Value::Bool(true)));
+        }
+        map(entries)
+    }
+}
+
+/// One `{container, mount_path}` pair.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MountSpec {
+    /// A declared container name.
+    pub container: String,
+    /// An absolute path.
+    pub mount_path: String,
+}
+
+impl MountSpec {
+    fn to_cbor(&self) -> Value {
+        map(vec![
+            ("container", text(&self.container)),
+            ("mount_path", text(&self.mount_path)),
         ])
+    }
+}
+
+/// One `runtime.empty_dir_mounts` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyDirMountSpec {
+    /// `^[a-z0-9-]+$`, unique.
+    pub name: String,
+    /// Size limit, e.g. `64Mi`.
+    pub size_limit: String,
+    /// Who mounts it, and where.
+    pub mounts: Vec<MountSpec>,
+}
+
+impl EmptyDirMountSpec {
+    fn to_cbor(&self) -> Value {
+        map(vec![
+            ("name", text(&self.name)),
+            ("size_limit", text(&self.size_limit)),
+            (
+                "mounts",
+                Value::Array(self.mounts.iter().map(MountSpec::to_cbor).collect()),
+            ),
+        ])
+    }
+}
+
+/// `runtime.pvc`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PvcSpec {
+    /// Requested size, e.g. `1Gi`. Absent means the platform's default.
+    #[serde(default)]
+    pub size: Option<String>,
+    /// A declared container name.
+    pub container: String,
+    /// An absolute path.
+    pub mount_path: String,
+}
+
+impl PvcSpec {
+    fn to_cbor(&self) -> Value {
+        let mut entries = vec![
+            ("container", text(&self.container)),
+            ("mount_path", text(&self.mount_path)),
+        ];
+        if let Some(size) = &self.size {
+            entries.push(("size", text(size)));
+        }
+        map(entries)
     }
 }
 

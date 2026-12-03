@@ -58,6 +58,7 @@ pub mod pack;
 pub mod policy;
 pub mod progress;
 pub mod release;
+pub mod runtime;
 pub mod scaffold;
 pub mod section;
 pub mod serving;
@@ -86,6 +87,7 @@ pub use policy::{
 };
 pub use progress::{open_progress, seal_progress};
 pub use release::{Release, ReleaseReport, ReleasedAsset, ReleasedMember, release_at_event_end};
+pub use runtime::{Container, EmptyDirMount, Pvc, Route, Runtime};
 pub use section::{
     Compression, Encryption, FutureKind, RuleSet, SectionFlags, SectionKind, SectionRecord,
 };
@@ -104,6 +106,14 @@ pub const MAGIC: [u8; 8] = [0x89, b'C', b'T', b'F', 0x0d, 0x0a, 0x1a, 0x0a];
 /// minor may rely on is negotiated through the feature words below, not the number.
 pub const VERSION_MAJOR: u16 = 0;
 pub const VERSION_MINOR: u16 = 3;
+
+/// The `version_minor` a writer stamps on a bundle whose manifest negotiates the
+/// container-list runtime (`runtime_version`, spec §7.6, ticket 99).
+///
+/// A bundle that does not use it keeps [`VERSION_MINOR`], which is what keeps both
+/// goldens byte-identical: the minor is informational (§2.3), and the capability a
+/// 0.3 reader must refuse is signalled by `crit`, not by this number.
+pub const VERSION_MINOR_RUNTIME_V2: u16 = 4;
 
 /// The file carries the complete container: a footer with a commitment root, a
 /// canonical CBOR manifest, and chunk indices whose length is derived rather than

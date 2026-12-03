@@ -1730,7 +1730,9 @@ fn bundle_module(
 /// newline or a terminal escape. The key is this crate's static constant.
 fn report_policy(manifest: &Manifest) {
     for issue in policy::check_manifest(manifest) {
-        eprintln!("policy: {}: {:?}", issue.key(), issue.message());
+        // The rule tag is a spec constant (`RT3`, `P1`), never manifest text.
+        let rule = issue.rule().map(|r| format!("[{r}] ")).unwrap_or_default();
+        eprintln!("policy: {rule}{}: {:?}", issue.key(), issue.message());
     }
 }
 
@@ -2783,7 +2785,12 @@ fn inspect(
         println!();
         println!("policy        {} issue(s)", issues.len());
         for issue in &issues {
-            println!("              {:?}: {:?}", issue.key(), issue.message());
+            let rule = issue.rule().map(|r| format!("[{r}] ")).unwrap_or_default();
+            println!(
+                "              {rule}{:?}: {:?}",
+                issue.key(),
+                issue.message()
+            );
         }
     }
 

@@ -30,7 +30,11 @@ const (
 const (
 	VersionMajor = 0
 	VersionMinor = 3
-	SuiteDefault = 1
+	// VersionMinorRuntimeV2 is stamped on a bundle whose manifest negotiates the
+	// container-list runtime (runtime_version, §7.6). The baseline stays 3, which
+	// keeps both goldens byte-identical; the minor is informational (§2.3).
+	VersionMinorRuntimeV2 = 4
+	SuiteDefault          = 1
 	// containerV1Minor is the first minor that required the CONTAINER_V1
 	// ro_compat bit. It is a fixed era boundary, not the writer's current
 	// minor: a missing bit on such a file is a feature error at any later

@@ -88,7 +88,7 @@ func knownManifestKey(k string) bool {
 	switch k {
 	case "spec", "id", "name", "names", "paths", "version", "category",
 		"description", "crit", "external", "flag", "generate", "runtime",
-		"sealed", "verify", "platform":
+		"sealed", "verify", "platform", "runtime_version":
 		return true
 	}
 	return false
@@ -127,6 +127,8 @@ func (m *Manifest) validateLocal() error {
 	if !ok {
 		return errf(CatManifest, "M4", "spec is absent")
 	}
+	// M26/M27 are evaluated with the rest of the schema; their position here keeps
+	// M4/M5 first, as the existing order does.
 	if spec.Kind != ValueUint {
 		return errf(CatManifest, "M4", "spec is not an unsigned integer")
 	}
@@ -180,6 +182,14 @@ func (m *Manifest) validateLocal() error {
 		seen[e.T] = struct{}{}
 	}
 
+	if v, ok := idx[RuntimeVersionKey]; ok {
+		if v.Kind != ValueUint || v.U != RuntimeVersion {
+			return errf(CatManifest, "M26", "runtime_version is not the unsigned integer 2")
+		}
+		if rt, ok := idx["runtime"]; !ok || rt.Kind != ValueMap {
+			return errf(CatManifest, "M27", "runtime_version is present but runtime is absent or not a map")
+		}
+	}
 	if err := validateExternal(idx); err != nil {
 		return err
 	}

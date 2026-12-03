@@ -20,6 +20,7 @@ const vectorRoot = "../../spec/vectors/conformance"
 type expectation struct {
 	Kind   string  `json:"kind"`
 	Error  string  `json:"error"`
+	Rule   string  `json:"rule"`
 	NameID *uint16 `json:"name_id"`
 }
 
@@ -106,6 +107,14 @@ func (c rawCase) normalize(dir string) (conformanceCase, error) {
 		out.Expect = "reject"
 	case "rejects_on_serve", "serve_error", "chunk_index_error":
 		out.Expect = "onserve"
+	case "policy_clean", "policy_rejects":
+		// The bundle parses; the §7.6 runtime and display checks decide. The rule
+		// is the one the platform finding must carry, empty for a clean bundle.
+		out.Expect = "policy"
+		out.Rule = ""
+		if c.Expectation != nil {
+			out.Rule = c.Expectation.Rule
+		}
 	default:
 		e := strings.ToLower(firstNonEmpty(c.Expect, c.Outcome, c.Result))
 		switch e {
@@ -375,6 +384,34 @@ func discover() ([]conformanceCase, error) {
 	return cases, nil
 }
 
+// checkPolicy parses the bundle — the container reader only carries `runtime`
+// (§7.6) — and then applies the runtime and output-display rules, expecting either
+// no finding or one carrying the vector's rule tag.
+func checkPolicy(t *testing.T, c conformanceCase, data []byte) {
+	t.Helper()
+	b, err := cf.Parse(data)
+	if err != nil {
+		t.Fatalf("expected the bundle to parse, got rejection: %v", err)
+	}
+	issues := append(b.Manifest.CheckRuntime(), b.Manifest.CheckOutputDisplay()...)
+	rules := cf.PolicyRules(issues)
+	if c.Kind == "policy_clean" {
+		if len(rules) != 0 {
+			t.Fatalf("expected no policy findings, got %v", rules)
+		}
+		if rt, ok := b.Manifest.Runtime(); !ok || len(rt.Containers) == 0 {
+			t.Fatalf("a clean runtime vector must project at least one container")
+		}
+		return
+	}
+	for _, r := range rules {
+		if r == c.Rule {
+			return
+		}
+	}
+	t.Fatalf("expected policy rule %s, got %v", c.Rule, rules)
+}
+
 func checkAccept(t *testing.T, c conformanceCase, data []byte) {
 	t.Helper()
 	b, err := cf.Parse(data)
@@ -508,6 +545,8 @@ func TestConformanceVectors(t *testing.T) {
 				t.Logf("PASS reject %s: %v", c.Name, perr)
 			case "onserve":
 				checkOnServe(t, c, data)
+			case "policy":
+				checkPolicy(t, c, data)
 			default:
 				t.Fatalf("bad expectation %q", c.Expect)
 			}

@@ -10,12 +10,65 @@ remains 0.3 while this document and the crates are revised at 1.0.0.
 
 ## [Unreleased]
 
-### Added
+Format **0.4** (ticket 99, sidequests#134). Proposed release: **1.1.0** — an
+additive feature on the frozen 0.3 layout, so a minor release, not a major.
+**No byte-layout change:** a bundle that does not negotiate `runtime_version`
+keeps `version_minor` `3`, and both goldens are byte-identical (`minimal.ctf`
+4344 B `a23cd1b3…`, `demo.ctf` 18328 B `ce1a930e…`).
 
-- Authoring schema accepts an optional `generate.outputs[].display` of `inline`
-  or `download` for player-visible outputs. The rest of the 0.4 runtime and
-  output contract, including compatibility negotiation and inline content
-  validation, is not implemented yet (ticket 99).
+### Added — the container-list `runtime` (spec §7.6.1)
+
+`runtime` may now declare a pod: `containers[]` (ordered; `name`, digest-pinned
+`image`, `args`, static non-secret `env` without a `CTF_` prefix, `ports[]`,
+`readiness` of exactly one of `http`/`tcp`/`exec`, `resources`,
+`read_only_root_filesystem` default true, `inject_flag` and `inject_seed` default
+false), `routes[]` (`name`, `target_port`, `primary`; at least one primary),
+`empty_dir_mounts[]` and an optional `pvc`. Rules RT1–RT13, plus P1–P3 on every
+container image, are checked by `ctf pack` and again by the read-time policy pass,
+through one function (`ctf_format::runtime`), and every finding carries its tag.
+A single-image `runtime` stays valid and projects to one container `challenge`
+with a primary route `app`. The ingest descriptor gains `containers`, `routes`,
+`empty_dir_mounts` and `pvc` (spec §29.1).
+
+### Added — negotiation through `crit`
+
+A 0.3 reader already understands the key `runtime`, so `crit: [runtime]` would not
+make it refuse the new shape. A container-list bundle therefore carries a new
+top-level `runtime_version = 2` and lists it in `crit`; a 0.3 reader refuses the file
+(M7) and a 0.4 reader reads it. `runtime_version` has its own container rules, M26
+(only `2`) and M27 (needs a `runtime` map). `ctf pack` merges it with the `paths`
+entry into one `crit` array, and the writer stamps `version_minor` `4` only on a
+bundle that negotiates it.
+
+### Added — `generate.outputs[].display` (spec §7.6.2)
+
+`inline` or `download`, valid only on a player-visible output (OD1, OD2). OD3 — an
+inline output is UTF-8 and at most 4 KiB — can only be checked on produced bytes, so
+it ships as `check_inline_output` / `CheckInlineOutput` for the platform; the offline
+gate does not apply it in this version.
+
+### Added — §26.3 and §31: injection is opt-in per container
+
+Only a container with `inject_seed` / `inject_flag` receives `/ctf/seed` and
+`/ctf/flag` (I6). **`CTF_SEED` is flag-equivalent** under §22.3, so `inject_seed` is
+as sensitive as `inject_flag` (I7). A volume over the injected paths is refused
+(RT13), and the base image contract applies per container (B4, B5).
+
+### Added — Go parity and conformance vectors
+
+The Go implementation parses and validates the new keys (`runtime_version`,
+M26/M27, `Manifest.Runtime`, `CheckRuntime`, `CheckOutputDisplay`) and stamps the
+same minor. The corpus gains `golden/runtime-containers.ctf`, two M26/M27 hostile
+vectors and eleven policy vectors (`policy_clean` / `policy_rejects` expectations,
+asserted in both implementations by rule tag).
+
+### Changed
+
+- `RuntimeSpec` (Rust authoring API): `image`, `ports`, `resources` and `readiness`
+  are now `Option`, because the container-list shape has none of them. The YAML
+  shorthand and its diagnostics are unchanged.
+- `PolicyIssue` and `ValidationIssue` carry an optional rule tag. A tagged finding
+  prints with a leading `[RT3]`; untagged ones are unchanged.
 
 ## [1.0.0] — 2026-10-28
 

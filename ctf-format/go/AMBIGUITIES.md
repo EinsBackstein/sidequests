@@ -281,9 +281,24 @@ genesis `holder` is unknown can still pass, because the genesis record carries n
 ## A10. Writer option defaults (API convention, not a container rule)
 
 The zero value of `WriteOptions` cannot express `suite_id = 0` or
-`version_minor = 0`; it is interpreted as suite 1 / minor 3 / manifest
-`name_id` 0. This is a Go API convenience, not a claim about the format:
+`version_minor = 0`; it is interpreted as suite 1 / minor 3 (minor 4 when the
+manifest carries `runtime_version`, §7.6.1) / manifest `name_id` 0. This is a Go API convenience, not a claim about the format:
 `suite_id = 0` is not in the registry, and `version_minor` is deliberately
 unvalidated (§4.3 note), so this API simply cannot express minor 0; a caller
 that needs it must extend `WriteOptions`. That is a limitation of this writer
 surface, not a constraint on the container.
+
+## A11. Runtime policy findings are not container rejections (ticket 99)
+
+§7.6 says the container carries `runtime` without acting on it, and §7.6.1 calls
+RT1–RT13 and OD1–OD2 policy. This implementation therefore exposes them as
+`Manifest.CheckRuntime` / `CheckOutputDisplay`, returning findings tagged with the
+spec's rule, and `Parse` never fails on one. Only M26 and M27, which are about the
+key `runtime_version` itself, are container rules. The conformance runner mirrors that
+split with the `policy_clean` / `policy_rejects` expectations.
+
+**Chosen reading of the single-image projection.** §7.6.1 gives the projected
+`challenge` container `inject_seed` and `inject_flag` true. The sentence is the only
+place the spec says so, and it is justified by §26's pre-0.4 behaviour (it injected
+both into the one container); a reader that projected `false` would silently stop
+injecting the seed into every existing challenge.

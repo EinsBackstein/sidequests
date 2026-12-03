@@ -76,8 +76,8 @@ fn parses_the_full_document() {
     assert_eq!(doc.id, "baby-rop");
     assert_eq!(doc.version, 3);
     let runtime = doc.runtime.as_ref().unwrap();
-    assert_eq!(runtime.ports.len(), 1);
-    assert_eq!(runtime.resources.pids, 64);
+    assert_eq!(runtime.ports.as_ref().map(Vec::len), Some(1));
+    assert_eq!(runtime.resources.as_ref().map(|r| r.pids), Some(64));
     let verify = doc.verify.as_ref().unwrap();
     assert_eq!(verify.live.as_ref().unwrap().interval, "5m");
 }

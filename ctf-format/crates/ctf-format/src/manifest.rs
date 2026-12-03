@@ -101,6 +101,7 @@ const KNOWN_KEYS: &[&str] = &[
     "paths",
     "platform",
     "runtime",
+    "runtime_version",
     "sealed",
     "spec",
     "verify",
@@ -203,6 +204,22 @@ impl Manifest {
                         name_id: None,
                     });
                 }
+            }
+        }
+
+        // M26/M27: `runtime_version` negotiates the container-list runtime (§7.6).
+        // An unknown value is refused rather than carried: a writer that put the key
+        // in `crit` is saying the reader must understand it.
+        if let Some(v) = value.get("runtime_version") {
+            if v.as_uint() != Some(crate::runtime::RUNTIME_VERSION) {
+                return Err(Error::Manifest {
+                    what: "manifest `runtime_version` is not the unsigned integer 2",
+                });
+            }
+            if value.get("runtime").and_then(Value::as_map).is_none() {
+                return Err(Error::Manifest {
+                    what: "manifest has `runtime_version` but no `runtime` map",
+                });
             }
         }
 
